@@ -49,7 +49,7 @@ public final class PlacementFinder {
 			return path;
 		}
 
-		/** RULES 14.2 정규화 키. 예: {@code h0|full|19,3;19,4;19,5;20,4} */
+		/** RULES 14.2 정규화 키. 예: {@code h0|full|21,3;21,4;21,5;22,4} */
 		public String key() {
 			return key(hold, spin, state.cells());
 		}

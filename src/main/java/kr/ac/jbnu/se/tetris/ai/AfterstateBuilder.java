@@ -28,7 +28,8 @@ public final class AfterstateBuilder {
 		/**
 		 * @param current 지금 놓을 차례인 블록
 		 * @param hold    홀드 칸, 비었으면 null
-		 * @param preview 미리보기 p1..p5 (다음 블록이 먼저)
+		 * @param preview 미리보기 p1..p5 (다음 블록이 먼저). 더 길게 주면 앞 5개만 쓴다. 화면에 보이지 않은 블록이
+		 *                모델 입력에 섞이면 안 되기 때문이다(MODEL_IO.md 2장)
 		 * @param combo   지금까지의 콤보, 없으면 -1
 		 * @param b2b     지금까지의 B2B 연속 여부
 		 * @param pending 대기 가비지 줄 수의 합
@@ -37,7 +38,7 @@ public final class AfterstateBuilder {
 				int pending) {
 			this.current = current;
 			this.hold = hold;
-			this.preview = new ArrayList<>(preview);
+			this.preview = new ArrayList<>(preview.subList(0, Math.min(Afterstate.MAX_QUEUE, preview.size())));
 			this.combo = combo;
 			this.b2b = b2b;
 			this.pending = pending;
@@ -69,11 +70,9 @@ public final class AfterstateBuilder {
 			holdAfter = ctx.current;
 		} else {
 			// 홀드가 비어 있었으면 p1 을 놓았으므로 알고 있는 대기열은 p2 부터다.
+			// preview 는 Context 에서 이미 앞 5개로 잘렸으므로 여기서 6번째 블록이 들어올 수 없다.
 			queue = ctx.preview.subList(Math.min(1, ctx.preview.size()), ctx.preview.size());
 			holdAfter = ctx.current;
-		}
-		if (queue.size() > Afterstate.MAX_QUEUE) {
-			queue = queue.subList(0, Afterstate.MAX_QUEUE);
 		}
 		return new Afterstate(g, queue, holdAfter, a.combo(), a.b2b(), out.lines(), a.attack(), pendingAfter);
 	}

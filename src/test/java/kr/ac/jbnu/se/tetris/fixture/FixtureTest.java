@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.junit.jupiter.api.DynamicContainer.dynamicContainer;
 import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 
@@ -266,10 +267,11 @@ class FixtureTest {
 		String kind = text(action, "type");
 		GarbageQueue q;
 		if (kind.equals("receive")) {
-			if (action.hasNonNull("prev_hole")) {
-				fail("null 이 아닌 prev_hole 은 아직 지원하지 않음 (FIXTURES.md 6장)");
-			}
-			int stream = integer(action, "player") == 1 ? SplitMix64.STREAM_GARBAGE_P1 : SplitMix64.STREAM_GARBAGE_P2;
+			// prev_hole 은 반드시 적는다(FIXTURES.md 5.5). 아직 null 만 지원한다.
+			assertTrue(req(action, "prev_hole").isNull(), "null 이 아닌 prev_hole 은 아직 지원하지 않음 (FIXTURES.md 6장)");
+			int player = integer(action, "player");
+			assertTrue(player == 1 || player == 2, "player 는 1 또는 2: " + player);
+			int stream = player == 1 ? SplitMix64.STREAM_GARBAGE_P1 : SplitMix64.STREAM_GARBAGE_P2;
 			q = new GarbageQueue(SplitMix64.stream(lng(action, "seed"), stream));
 		} else {
 			q = new GarbageQueue(new SplitMix64(0));
@@ -316,6 +318,9 @@ class FixtureTest {
 		requireFits(grid, start);
 		Set<String> actual = new TreeSet<>(PlacementFinder.find(grid, start, false).keySet());
 		JsonNode expect = req(c, "expect");
+		// 아무것도 확인하지 않고 통과하는 사례를 막는다.
+		assertTrue(expect.has("keys") || expect.has("count") || expect.has("must_include") || expect.has("must_exclude"),
+				"placement 의 expect 에는 keys, count, must_include, must_exclude 중 하나 이상이 있어야 함");
 		if (expect.has("keys")) {
 			assertEquals(new TreeSet<>(texts(expect.get("keys"))), actual, "keys");
 		}
@@ -383,6 +388,7 @@ class FixtureTest {
 			break;
 		}
 		case "run": {
+			assumeOnnxRuntime();
 			List<Afterstate> states = new ArrayList<>();
 			for (JsonNode d : req(c, "afterstates")) {
 				states.add(afterstate(d));
@@ -399,6 +405,7 @@ class FixtureTest {
 			break;
 		}
 		case "metadata": {
+			assumeOnnxRuntime();
 			try (OnnxScorer scorer = OnnxScorer.load(dir.resolve(text(doc, "model")))) {
 				expect.fieldNames().forEachRemaining(
 						k -> assertEquals(expect.get(k).asText(), scorer.metadata().get(k), "꼬리표 " + k));
@@ -486,9 +493,21 @@ class FixtureTest {
 
 	// ------------------------------------------------------------------ JSON 값
 
+	/**
+	 * 블록 상태 (FIXTURES.md 4장). {@code last_rotation}(기본 false)과 {@code last_kick}(기본 -1)은 블록 도중 재결정처럼
+	 * 마지막 조작을 이어받는 시작 상태를 적을 때 쓴다(RULES 14.1).
+	 */
 	private static PieceState state(JsonNode m) {
+		boolean lastRotation = m.path("last_rotation").asBoolean(false);
+		int kick = m.has("last_kick") ? integer(m, "last_kick") : -1;
+		assertEquals(lastRotation, kick >= 0, "last_kick 은 last_rotation 이 true 일 때만 0 이상");
 		return new PieceState(PieceType.valueOf(text(m, "piece")), integer(m, "rotation"), integer(m, "x"),
-				integer(m, "y"), false, -1);
+				integer(m, "y"), lastRotation, kick);
+	}
+
+	/** ONNX Runtime 이 없는 플랫폼(예: Intel Mac)에서는 모델 실행 사례를 실패 대신 건너뛴다. */
+	private static void assumeOnnxRuntime() {
+		assumeTrue(OnnxScorer.isAvailable(), "이 플랫폼에는 ONNX Runtime 이 없어 건너뜀 (README.md 참고)");
 	}
 
 	private static void expectInt(JsonNode expect, String field, int actual) {

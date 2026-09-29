@@ -7,7 +7,7 @@ import java.util.Comparator;
  * 움직이는 블록 하나의 상태. 불변이며, 조작은 {@link Movement} 가 새 상태를 만들어 돌려준다.
  * <p>
  * 배치 탐색에서 {@code HashMap} 키로 쓰므로 {@link #equals} / {@link #hashCode} 가 모든 필드를 본다.
- * (프로젝트 언어 레벨이 아직 1.8 이라 record 대신 일반 클래스로 둔다.)
+ * (분기점 1 당시 IntelliJ 언어 레벨이 1.8 이라 일반 클래스로 썼다. 지금은 Java 21 이므로 record 로 바꿔도 된다.)
  */
 public final class PieceState {
 

@@ -284,6 +284,8 @@ canMove: 좌·우·바닥 경계 거부, 빈 공간 허용, 찬 칸 거부
 
 ## 다음 단계
 
+> **2026-09-29 기준 현황:** 아래 권장 순서 1번(Gradle 도입)과 2번(테스트, JUnit)은 끝났다. `src/Main.java`와 `.iml`은 지웠고, 저장소는 git으로 관리한다. 규칙 부품은 새 `core` 패키지로 따로 구현했으며, `Board` 분해는 이 문서의 `GameEngine`/`BoardRenderer`/`InputHandler` 대신 [docs/PLAN.md](docs/PLAN.md) 2단계의 `GameModel` 설계를 따른다. 아래 내용은 09-26 당시의 기록이다.
+
 이번에 손대지 않은 것들. 우선순위 순.
 
 ### 아직 남은 구조 문제

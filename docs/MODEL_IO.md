@@ -12,6 +12,7 @@ Python에서 학습한 모델을 **ONNX 파일**로 내보내고, Java 게임이
 
 - 한 번 호출에 후보 `N`개(보통 40개 안팎, 홀드 포함)를 **배치(batch)** 로 넣는다.
 - 모델은 규칙을 몰라도 된다. 후보는 모두 Java가 만든, 실제로 갈 수 있는 배치다.
+- **락 아웃(RULES 7장 3단계)이 되는 배치는 후보에서 뺀다.** 지는 수이므로 모델에 넣지 않는다. Python 학습 환경도 같은 후보 집합을 써야 한다.
 
 ## 2. 애프터스테이트
 
@@ -22,8 +23,8 @@ Python에서 학습한 모델을 **ONNX 파일**로 내보내고, Java 게임이
 | 보드 | 줄 삭제 후, 가비지 상승 전의 24 × 10 보드 |
 | `queue` | 이 배치 뒤에 **이미 알고 있는** 블록들. 다음에 나올 블록이 첫 번째. 결정 시점에 보이던 미리보기 5개 중 아직 쓰지 않은 것 |
 | `hold` | 이 배치 뒤의 홀드 칸 (없으면 `null`) |
-| `combo` | 이 배치 뒤의 콤보 (RULES 9장, 없으면 −1) |
-| `b2b` | 이 배치 뒤의 B2B 연속 여부 |
+| `combo` | 이 배치 **뒤**의 콤보 (RULES 9.3을 적용한 뒤, 없으면 −1) |
+| `b2b` | 이 배치 **뒤**의 B2B 연속 여부 (RULES 9.3을 적용한 뒤) |
 | `lines` | 이 배치가 지운 줄 수 (0~4) |
 | `attack` | 이 배치의 공격 줄 수, **상쇄 전** (RULES 9.3) |
 | `pending` | 상쇄한 **뒤** 남은 대기 가비지 줄 수의 합 (RULES 10.1) |
@@ -36,11 +37,11 @@ Python에서 학습한 모델을 **ONNX 파일**로 내보내고, Java 게임이
 | 홀드 씀, 홀드가 차 있었음 | 홀드 블록을 놓고 현재 블록이 홀드로 | `p1, p2, p3, p4, p5` (5개) |
 | 홀드 씀, 홀드가 비어 있었음 | `p1`을 놓고 현재 블록이 홀드로 | `p2, p3, p4, p5` (4개) |
 
-배치 뒤에 새로 공개될 6번째 블록은 **넣지 않는다**(아직 모르는 정보).
+배치 뒤에 새로 공개될 6번째 블록은 **넣지 않는다**(아직 모르는 정보). 미리보기를 5개보다 길게 알고 있더라도(예: 엔진의 가방 대기열) 앞 5개만 쓴다.
 
 ## 3. 입력 텐서
 
-입력은 두 개다. 이름과 모양이 정확히 같아야 한다. 첫 번째 축 `N`은 후보 수이고 크기가 정해져 있지 않다(dynamic axis).
+입력은 **정확히 두 개**다. 이름, 자료형(float32), 모양이 정확히 같아야 한다. 첫 번째 축 `N`은 후보 수이고 크기가 정해져 있지 않다(dynamic axis). Java는 모델을 불러올 때 이 셋을 모두 확인하고, 다르면 그 모델을 쓰지 않는다.
 
 ### 3.1 `board`: float32 `[N, 24, 10]`
 
@@ -66,8 +67,9 @@ Python에서 학습한 모델을 **ONNX 파일**로 내보내고, Java 게임이
 
 ## 4. 출력
 
-- `value`: float32 `[N, 1]`. 클수록 좋은 배치다.
-- 값의 범위나 뜻(예상 보상 합 등)은 모델마다 다를 수 있다. 게임 화면에 "형세 점수"로 보여 줄 때는 모델 꼬리표(5장)에 적힌 방법으로 정규화한다(아직 정하지 않음).
+- `value`: float32 `[N, 1]`(정확히 이 모양. `[N]`으로 내보내면 Java가 거부한다). 클수록 좋은 배치다.
+- **`value`는 그 배치를 고르는 데 쓰는 최종 점수**다. Java는 다른 값을 더하지 않고 `value`만으로 순위를 매긴다. 따라서 PLAN 9.1처럼 "즉시 보상 + γ·V(애프터스테이트)"로 고르도록 학습했다면, **즉시 보상과 γ를 모델 안에서 더해 내보낸다.** 즉시 보상에 쓰는 지운 줄 수와 공격은 입력 `features[44]`, `features[45]`에 있다.
+- 값의 범위는 모델마다 다를 수 있다. 게임 화면에 "형세 점수"로 보여 줄 때의 정규화 방법은 아직 정하지 않았다.
 
 ## 5. 모델 꼬리표 (ONNX metadata)
 
@@ -77,7 +79,7 @@ ONNX 파일의 `metadata_props`에 다음 키를 넣는다. Java는 모델을 �
 |---|---|---|---|
 | `tetris.model_io` | 필수 | `1` | 이 문서의 형식 버전. Java가 아는 버전과 같아야 한다 |
 | `tetris.rules` | 필수 | `0.2` | 학습에 쓴 규칙 버전(RULES.md). Java의 규칙 버전과 같아야 한다 |
-| `tetris.persona` | 선택 | `attacker` | `neutral`, `attacker`, `defender`, `tspin` 중 하나 |
+| `tetris.persona` | 선택 | `attacker` | `neutral`, `attacker`, `defender`, `tspin` 중 하나. 없으면 `neutral`로 본다. Java는 이 값을 이름 표시에만 쓰고 검사하지는 않는다 |
 | `tetris.stage` | 선택 | `step-120000` | 학습 단계. 난이도별 체크포인트를 구분할 때 쓴다 |
 | `tetris.description` | 선택 | 자유 문장 | 사람이 읽는 설명 |
 
@@ -85,7 +87,12 @@ ONNX 파일의 `metadata_props`에 다음 키를 넣는다. Java는 모델을 �
 
 - 입력 이름 `board`, `features`, 출력 이름 `value`. `N` 축은 dynamic axis로 둔다.
 - ONNX opset **17**로 내보낸다(PyTorch: `torch.onnx.export(..., opset_version=17, dynamic_axes=...)`). Java의 ONNX Runtime 1.30이 읽을 수 있는 범위다.
-- 내보낸 뒤 Python의 `onnxruntime`으로 한 번 불러 `fixtures/model_io/`의 입력으로 돌려 보고, 꼬리표를 확인한다.
+- 출력이 `[N]`으로 줄어들지 않도록 마지막에 `[N, 1]` 모양을 유지한다(PyTorch에서 `squeeze()`를 하지 않는다).
+- 내보낸 뒤 Python의 `onnxruntime`으로 한 번 불러 `fixtures/model_io/`의 입력으로 돌려 보고, 꼬리표와 출력 모양을 확인한다.
+
+### 6.1 실행 플랫폼 (Java)
+
+ONNX Runtime 1.30 Java jar에는 **Windows x64, Linux x64·arm64, macOS Apple Silicon**용 실행 파일만 들어 있다. Intel Mac 등 다른 플랫폼에서는 `OnnxScorer.isAvailable()`이 false이고, 게임은 휴리스틱 AI로 대신하며, ONNX 테스트는 건너뛴다.
 
 ## 7. 검증 (공통 픽스처)
 
@@ -97,4 +104,6 @@ ONNX 파일의 `metadata_props`에 다음 키를 넣는다. Java는 모델을 �
 | `run` | 애프터스테이트 여러 개 → 모델 출력. **Python ONNX Runtime이 계산한 값**을 기대값으로 적고 Java ONNX Runtime이 같은 값(오차 1e-5 이내)을 내는지 |
 | `metadata` | 꼬리표 읽기와 버전 확인 |
 
-시험용 모델과 사례 파일은 [python/tools/make_test_model.py](../python/tools/make_test_model.py)로 다시 만들 수 있다.
+Java가 **거부해야 하는** 모델도 함께 있다(`OnnxScorerTest`): 규칙 버전이 틀린 `linear_v1_wrong_rules.onnx`, 형식 버전이 틀린 `linear_v1_wrong_model_io.onnx`, 출력이 `[N]`인 `linear_v1_flat_output.onnx`.
+
+시험용 모델과 사례 파일은 [python/tools/make_test_model.py](../python/tools/make_test_model.py)로 다시 만들 수 있다. 같은 버전의 패키지로 만들면 바이트 단위로 같은 파일이 나온다.

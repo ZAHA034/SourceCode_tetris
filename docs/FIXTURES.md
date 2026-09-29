@@ -2,7 +2,7 @@
 
 > 규칙 버전 `0.2` (보드 10 × 24) | 상태: 초안 | 규칙: [RULES.md](RULES.md)
 
-Java `GameModel`과 Python 학습 환경이 같은 규칙을 구현했는지 확인하는 테스트 데이터이다. 두 쪽 테스트(JUnit 5, pytest)가 **같은 JSON 파일을 읽어** 같은 결과를 내야 한다.
+Java 규칙 엔진(`core`, 이후 `GameModel`)과 Python 학습 환경이 같은 규칙을 구현했는지 확인하는 테스트 데이터이다. 두 쪽 테스트(JUnit 6 Jupiter, pytest)가 **같은 JSON 파일을 읽어** 같은 결과를 내야 한다.
 
 ## 1. 원칙
 
@@ -55,7 +55,7 @@ JSON 파일만 사례로 읽는다. `.onnx` 같은 다른 파일은 사례가 �
 | 빈 행 생략 | `"board_bottom": [...]`로 아래쪽 행만 적을 수 있다(마지막 문자열이 23행). 위쪽은 빈 행으로 채워 24행을 만든다. 숨김 영역처럼 위쪽 행을 적을 때는 `"board_top": [...]`(첫 문자열이 0행)을 쓰고, 둘을 함께 쓸 수 있다. 둘을 합쳐 24행을 넘으면(겹치면) 픽스처 오류다 |
 | 기대 보드 | `expect` 안에서도 **같은 이름** `board_bottom` / `board_top`을 쓴다. 위와 같은 규칙으로 24행을 채운 뒤 **보드 전체**를 비교한다(적지 않은 행은 비어 있어야 한다). `expect`에 두 필드가 모두 없으면 보드는 비교하지 않는다 |
 | 기대 필드 | 모든 형식에서, `expect`에 **적힌 필드만** 비교한다 |
-| 블록 상태 | `{"piece": "T", "rotation": 2, "x": 3, "y": 20}` (박스 왼쪽 위 기준) |
+| 블록 상태 | `{"piece": "T", "rotation": 2, "x": 3, "y": 20}` (박스 왼쪽 위 기준). 블록 도중의 상태처럼 마지막 조작을 이어받아야 하면 `"last_rotation": true, "last_kick": 0`을 더한다(RULES 6.1, 14.1). 없으면 `false`, `-1`이고, `last_kick`은 `last_rotation`이 true일 때만 0 이상이다 |
 | 조작 | `"L" "R" "CW" "CCW" "D" "HD" "H"` |
 | 64비트 정수 | 10진 **문자열**로 쓴다(JSON 숫자는 2⁵³ 이상에서 정밀도가 깨진다) |
 
@@ -75,7 +75,7 @@ JSON 파일만 사례로 읽는다. `.onnx` 같은 다른 파일은 사례가 �
 - `bag_sequence`: 처음 몇 가방을 이어 붙인 블록 순서. 공백은 가방 경계 표시이며 비교할 때는 무시한다.
 - `garbage_holes`: 해당 스트림으로 **송신량이 0이 아닌 공격을 연속으로 받았을 때** 각 덩어리의 구멍 열(RULES 5.4, 첫 공격은 `prev_hole = null`).
 - `scheduler_mix`: `S-mix`가 차례로 보내는 줄 수(RULES 13).
-- 기대값은 [tools/rng_reference.ps1](../tools/rng_reference.ps1)로 계산했다. Java 구현이 생기면 교차 확인하고 `source`에 `java`를 추가한다.
+- 기대값은 [tools/rng_reference.ps1](../tools/rng_reference.ps1)로 계산했고, Java `core` 구현으로 교차 확인했다(`source: ["reference-ps", "java"]`). Python 구현이 생기면 `python`을 더한다.
 
 ### 5.2 `rotation`
 
@@ -147,7 +147,7 @@ JSON 파일만 사례로 읽는다. `.onnx` 같은 다른 파일은 사례가 �
 |---|---|---|
 | `cancel` | `attack` | `queue`, `sent` |
 | `rise` | 없음 (줄 없는 고정 1회) | `queue`, `board_bottom`/`board_top`, `topout`. 가비지 아웃 사례는 `topout`만 적는다(RULES 7장 8단계: 패배 뒤 상태는 정하지 않음) |
-| `receive` | `seed`, `player`, `attacks`(송신량 배열), `prev_hole`(이전에 받은 공격이 없으면 `null`) | `queue` |
+| `receive` | `seed`, `player`(1 또는 2), `attacks`(송신량 배열), `prev_hole`(**반드시 적는다**. 이전에 받은 공격이 없으면 `null`) | `queue` |
 
 ### 5.6 `placement`
 
@@ -254,7 +254,7 @@ JSON 파일만 사례로 읽는다. `.onnx` 같은 다른 파일은 사례가 �
 |---|---|---|
 | `rng` | SplitMix64 검증값, 시드 2개의 스트림·가방 3개·구멍 수열·스케줄러 | Python 구현으로 교차 확인 |
 | `rotation` | I·T 벽 킥, I 바닥 킥(킥 4), 모든 킥 실패(시계·반시계), O 회전은 항상 실패 | S·Z·J·L 킥, 스폰 직후 회전 |
-| `tspin` | TSD, 킥 4 승격 TSD, mini 싱글, 회전 뒤 한 칸 내려와 spin이 사라지는 사례 | 줄 없는 T-spin(보드 사례), mini 더블, TST |
+| `tspin` | TSD, 킥 4 승격 TSD, mini 싱글, 스폰에서 회전한 뒤 소프트드롭으로 내려와(마지막 조작이 이동) spin이 없는 사례 | 줄 없는 T-spin(보드 사례), mini 더블, TST, 자리에서 회전한 뒤 한 칸 더 내려가 spin이 사라지는 사례 |
 | `attack` | 9장 절차의 모든 분기 | — |
 | `garbage` | 부분 상쇄, 전부 상쇄 후 송신, 8줄 상한과 잘린 덩어리, 삽입 순서, 가비지 아웃, 숨김 영역으로 밀려 올라가도 패배가 아닌 경우, 받기 | `prev_hole` 이어받기 |
 | `placement` | 빈 보드의 O·I·T, TSD 자리가 있는 보드(full·none·mini 키) | 홀드 포함 사례, 경로 길이 확인 |

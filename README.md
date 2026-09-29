@@ -15,14 +15,20 @@
 JDK 21만 설치돼 있으면 된다. Gradle은 `gradlew`가 처음 실행될 때 자동으로 내려받는다.
 
 ```bash
-# Windows (PowerShell, cmd)
-gradlew.bat run        # 게임 실행
-gradlew.bat build      # 컴파일 + 공통 픽스처 검사
+# Windows PowerShell (Windows 11 기본 터미널). 앞의 .\ 가 필요하다
+.\gradlew.bat run      # 게임 실행
+.\gradlew.bat build    # 컴파일 + 모든 테스트
+
+# Windows 명령 프롬프트(cmd)
+gradlew run
+gradlew build
 
 # macOS / Linux
 ./gradlew run
 ./gradlew build
 ```
+
+아래 표의 `gradlew`는 줄여 쓴 것이다. PowerShell에서는 `.\gradlew.bat`, macOS·Linux에서는 `./gradlew`로 입력한다.
 
 | 명령 | 하는 일 |
 |---|---|
@@ -54,26 +60,40 @@ gradlew.bat build      # 컴파일 + 공통 픽스처 검사
 | foojay-resolver-convention | 1.0.0 | JDK 21이 없으면 자동으로 내려받는 Gradle 플러그인 | [settings.gradle.kts](settings.gradle.kts) |
 | JUnit (Jupiter) | 6.1.3 | 테스트 프레임워크. JUnit 5와 같은 API(`@Test`, `@TestFactory`)이며 Java 17 이상 필요 | [build.gradle.kts](build.gradle.kts) (테스트 전용) |
 | Jackson Databind | 2.22.3 | JSON 읽기·쓰기. 지금은 픽스처를 읽는 테스트에서만 쓴다 | [build.gradle.kts](build.gradle.kts) (테스트 전용) |
-| ONNX Runtime (Java) | 1.30.0 | Python에서 학습해 내보낸 `.onnx` 모델을 게임 안에서 실행 ([docs/MODEL_IO.md](docs/MODEL_IO.md)). Windows·macOS·Linux용 실행 파일이 jar에 들어 있다 | [build.gradle.kts](build.gradle.kts) |
+| ONNX Runtime (Java) | 1.30.0 | Python에서 학습해 내보낸 `.onnx` 모델을 게임 안에서 실행 ([docs/MODEL_IO.md](docs/MODEL_IO.md)) | [build.gradle.kts](build.gradle.kts) |
 
 라이브러리는 [Maven Central](https://central.sonatype.com)에서 받는다. 버전을 올릴 때는 `build.gradle.kts`와 이 표를 함께 고친다.
+
+> **ONNX Runtime이 도는 플랫폼:** jar 안에 **Windows x64, Linux x64·arm64, macOS Apple Silicon(M1 이후)** 용 실행 파일만 들어 있다. **Intel Mac**과 ARM Windows에서는 쓸 수 없다. 이런 PC에서도 `gradlew build`는 통과하지만 ONNX 테스트는 "건너뜀"으로 표시되고, 게임에서는 학습 모델 대신 휴리스틱 AI가 쓰인다.
 
 ## 4. Python 환경 (학습·분석)
 
 게임 실행에는 필요 없다. 학습 모델을 만들거나 분석할 때만 쓴다. 가상환경은 `python/.venv`에 만들고 저장소에는 올리지 않는다.
 
+**Windows (PowerShell)**
+
+```powershell
+py -3.11 -m venv python\.venv                 # 가상환경 만들기 (처음 한 번)
+
+# 가상환경 켜기. 처음 한 번은 스크립트 실행을 허용해야 한다(현재 사용자에게만 적용)
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+python\.venv\Scripts\Activate.ps1
+
+python -m pip install --upgrade pip
+python -m pip install -r python\requirements.txt
+python python\tools\make_test_model.py        # 시험용 ONNX 모델과 fixtures/model_io 사례 다시 만들기
+```
+
+실행 정책을 바꾸고 싶지 않으면 켜지 말고 `python\.venv\Scripts\python.exe -m pip ...`처럼 가상환경의 python을 직접 불러도 된다. cmd에서는 `python\.venv\Scripts\activate.bat`로 켠다.
+
+**macOS / Linux**
+
 ```bash
-# 가상환경 만들기 (처음 한 번)
-python -m venv python/.venv          # Windows 에서 python 이 없으면: py -3.11 -m venv python/.venv
+python3.11 -m venv python/.venv               # Homebrew 는 python 이 아니라 python3.11 명령을 만든다
+source python/.venv/bin/activate              # 켠 뒤에는 python 명령을 쓸 수 있다
 
-# 가상환경 켜기
-python\.venv\Scripts\activate        # Windows (PowerShell 이면 python\.venv\Scripts\Activate.ps1)
-source python/.venv/bin/activate     # macOS / Linux
-
-# 패키지 설치
+python -m pip install --upgrade pip
 python -m pip install -r python/requirements.txt
-
-# 시험용 ONNX 모델과 fixtures/model_io 사례 다시 만들기
 python python/tools/make_test_model.py
 ```
 

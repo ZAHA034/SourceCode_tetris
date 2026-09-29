@@ -43,8 +43,11 @@ public enum PieceType {
 		return boxSize;
 	}
 
-	/** 박스 안 칸 좌표. 호출한 쪽이 배열을 바꾸면 안 된다. */
-	public int[][] cells(int rotation) {
+	/**
+	 * 박스 안 칸 좌표. 모든 게임이 공유하는 배열이라 core 패키지 안에서만 읽는다(복사 없이 빠르게 쓰기 위해).
+	 * 밖에서는 {@link PieceState#cells()} 로 보드 위 칸을 얻는다.
+	 */
+	int[][] cells(int rotation) {
 		return cells[rotation];
 	}
 

@@ -57,6 +57,19 @@ class AfterstateBuilderTest {
 	}
 
 	@Test
+	void longerPreviewNeverLeaksUnrevealedPieces() {
+		// 엔진의 가방 대기열을 그대로 넘겨도, 화면에 보이지 않는 6번째 이후 블록이 입력에 섞이면 안 된다.
+		List<PieceType> bagQueue = List.of(PieceType.O, PieceType.I, PieceType.S, PieceType.Z, PieceType.L,
+				PieceType.J, PieceType.T);
+		AfterstateBuilder.Context ctx = new AfterstateBuilder.Context(PieceType.T, null, bagQueue, -1, false, 0);
+		Afterstate a = AfterstateBuilder.build(new Grid(), oOnFloor(true), ctx);
+		assertEquals(bagQueue.subList(1, 5), a.queue(), "홀드가 비어 p1 을 놓았으면 p2..p5 만");
+		Afterstate b = AfterstateBuilder.build(new Grid(), oOnFloor(false),
+				new AfterstateBuilder.Context(PieceType.O, null, bagQueue, -1, false, 0));
+		assertEquals(bagQueue.subList(0, 5), b.queue(), "홀드를 안 쓰면 p1..p5 만");
+	}
+
+	@Test
 	void noLinesWithPendingMeansGarbageRises() {
 		AfterstateBuilder.Context ctx = new AfterstateBuilder.Context(PieceType.O, null, PREVIEW, 3, true, 4);
 		Afterstate a = AfterstateBuilder.build(new Grid(), oOnFloor(false), ctx);

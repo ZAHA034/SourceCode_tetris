@@ -42,9 +42,13 @@ public final class Locking {
 			return perfectClear;
 		}
 
-		/** 고정한 칸 4개 {행, 열}. */
+		/** 고정한 칸 4개 {행, 열}의 복사본. */
 		public int[][] cells() {
-			return cells;
+			int[][] copy = new int[cells.length][];
+			for (int i = 0; i < cells.length; i++) {
+				copy[i] = cells[i].clone();
+			}
+			return copy;
 		}
 	}
 

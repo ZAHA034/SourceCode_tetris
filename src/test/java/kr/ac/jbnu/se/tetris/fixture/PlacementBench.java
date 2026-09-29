@@ -73,17 +73,18 @@ public final class PlacementBench {
 					pick = p;
 				}
 			}
-			if (pick == null || Locking.lock(grid, pick.state()).lockOut() || Locking.isBlockOut(grid, bag.peek(0))) {
-				grid = new Grid();
-				hold = null;
-				games++;
-				continue;
-			}
-			if (pick.hold()) {
+			boolean lost = pick == null || Locking.lock(grid, pick.state()).lockOut();
+			if (!lost && pick.hold()) {
 				if (hold == null) {
 					bag.next(); // 홀드가 비어 있었으면 다음 블록을 꺼내 놓은 것이다
 				}
 				hold = cur;
+			}
+			// 가방과 홀드를 갱신한 뒤에 봐야 실제로 다음에 나올 블록의 블록 아웃을 검사한다.
+			if (lost || Locking.isBlockOut(grid, bag.peek(0))) {
+				grid = new Grid();
+				hold = null;
+				games++;
 			}
 		}
 
