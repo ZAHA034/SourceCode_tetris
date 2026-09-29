@@ -1,4 +1,12 @@
+### Gradle ###
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
 ### IntelliJ IDEA ###
+# 프로젝트 구조는 Gradle 설정이 기준이므로 IDE 설정 파일은 올리지 않는다.
+.idea/
+*.iml
 out/
 !**/src/main/**/out/
 !**/src/test/**/out/
