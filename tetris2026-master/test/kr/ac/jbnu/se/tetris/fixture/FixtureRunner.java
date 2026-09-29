@@ -34,7 +34,7 @@ import kr.ac.jbnu.se.tetris.core.SplitMix64;
  */
 public final class FixtureRunner {
 
-	static final String RULES_VERSION = "0.1";
+	static final String RULES_VERSION = "0.2";
 
 	/** 사례 하나의 실패. 메시지에 기대값과 실제값을 담는다. */
 	static final class Mismatch extends RuntimeException {
@@ -177,6 +177,7 @@ public final class FixtureRunner {
 	private void rotation(Map<String, Object> c) {
 		Grid grid = board(c, "board_bottom");
 		PieceState s = state(map(c, "start"));
+		requireFits(grid, s);
 		Map<String, Object> expect = map(c, "expect");
 		boolean expectUnchanged = Boolean.TRUE.equals(expect.get("unchanged"));
 		for (Object o : list(c, "ops")) {
@@ -206,6 +207,7 @@ public final class FixtureRunner {
 		Grid grid = board(c, "board_bottom");
 		PieceType type = PieceType.valueOf(str(c, "piece"));
 		PieceState s = "spawn".equals(c.get("start")) ? PieceState.spawn(type) : state(map(c, "start"));
+		requireFits(grid, s);
 		Locking.Outcome out = null;
 		for (Object o : list(c, "ops")) {
 			String op = (String) o;
@@ -229,8 +231,8 @@ public final class FixtureRunner {
 		eq("locked_cells", cellsText(list(expect, "locked_cells")), cellsText(out.cells()));
 		eq("spin", str(expect, "spin"), out.spin().json());
 		eq("lines", num(expect, "lines"), (long) out.lines());
-		if (expect.containsKey("board_bottom_after")) {
-			eqBoard(board(expect, "board_bottom_after"), grid);
+		if (expect.containsKey("board_bottom") || expect.containsKey("board_top")) {
+			eqBoard(board(expect, "board_bottom"), grid);
 		}
 	}
 
@@ -299,6 +301,7 @@ public final class FixtureRunner {
 			throw new Mismatch("hold_allowed = true 는 아직 러너가 지원하지 않음");
 		}
 		PieceState start = "spawn".equals(c.get("start")) ? PieceState.spawn(type) : state(map(c, "start"));
+		requireFits(grid, start);
 		Set<String> actual = new TreeSet<>(PlacementFinder.find(grid, start, false).keySet());
 		Map<String, Object> expect = map(c, "expect");
 		if (expect.containsKey("keys")) {
@@ -349,11 +352,21 @@ public final class FixtureRunner {
 	private static Grid board(Map<String, Object> m, String key) {
 		Grid g = new Grid();
 		List<Object> bottom = m.containsKey(key) ? list(m, key) : List.of();
-		fillRows(g, key, bottom, Grid.HEIGHT - bottom.size());
-		if (key.equals("board_bottom") && m.containsKey("board_top")) {
-			fillRows(g, "board_top", list(m, "board_top"), 0);
+		List<Object> top = key.equals("board_bottom") && m.containsKey("board_top") ? list(m, "board_top") : List.of();
+		// 위아래가 겹치면 어느 쪽이 맞는지 알 수 없으므로 픽스처 오류로 본다 (FIXTURES.md 4장).
+		if (top.size() + bottom.size() > Grid.HEIGHT) {
+			throw new Mismatch("board_top " + top.size() + "행 + " + key + " " + bottom.size() + "행이 " + Grid.HEIGHT + "행을 넘음");
 		}
+		fillRows(g, key, bottom, Grid.HEIGHT - bottom.size());
+		fillRows(g, "board_top", top, 0);
 		return g;
+	}
+
+	/** 픽스처의 시작 상태가 애초에 놓일 수 없는 자리라면 사례 자체가 잘못된 것이다. */
+	private static void requireFits(Grid grid, PieceState s) {
+		if (!grid.fits(s.type(), s.rotation(), s.x(), s.y())) {
+			throw new Mismatch("시작 상태 " + describe(s) + " 가 보드에 놓일 수 없음");
+		}
 	}
 
 	private static void fillRows(Grid g, String key, List<Object> rows, int top) {

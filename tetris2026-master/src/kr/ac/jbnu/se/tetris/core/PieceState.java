@@ -12,7 +12,8 @@ import java.util.Comparator;
 public final class PieceState {
 
 	public static final int SPAWN_X = 3;
-	public static final int SPAWN_Y = 0;
+	/** 보이는 영역(4 행부터) 바로 위. 위쪽 0~1 행은 스폰 직후 위로 킥될 여유로 남긴다. */
+	public static final int SPAWN_Y = 2;
 
 	private final PieceType type;
 	private final int rotation;
@@ -36,7 +37,7 @@ public final class PieceState {
 		this.kick = kick;
 	}
 
-	/** RULES 4장: 회전 상태 0, 박스 (3, 0). */
+	/** RULES 4장: 회전 상태 0, 박스 (3, 2). */
 	public static PieceState spawn(PieceType type) {
 		return new PieceState(type, 0, SPAWN_X, SPAWN_Y, false, -1);
 	}

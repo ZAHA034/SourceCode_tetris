@@ -123,7 +123,7 @@ public final class PlacementFinder {
 
 	/**
 	 * T 가 아닌 블록은 "마지막 조작"이 결과에 영향을 주지 않으므로 탐색 상태에서 뺀다.
-	 * O 는 회전 상태도 칸에 영향을 주지 않지만, 탐색이 조금 늘어날 뿐 결과는 같으므로 그대로 둔다.
+	 * O 는 회전이 언제나 실패하므로(RULES 3.3) 회전 상태 0 인 상태만 나온다.
 	 */
 	private static PieceState searchKey(PieceState s) {
 		if (s.type() == PieceType.T) {

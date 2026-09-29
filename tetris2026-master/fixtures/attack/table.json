@@ -1,5 +1,5 @@
 {
-  "rules_version": "0.1",
+  "rules_version": "0.2",
   "type": "attack",
   "description": "공격·콤보·B2B·퍼펙트 클리어 계산 (RULES 9.3). COMBO = [0,1,1,2,2,3,3,4,4,4,5]",
   "source": ["hand"],

@@ -26,7 +26,8 @@ public enum PieceType {
 		this.boxSize = boxSize;
 		this.cells = new int[ROTATIONS][][];
 		cells[0] = spawnCells;
-		// O 는 회전해도 칸이 그대로다(RULES 3.3). 나머지는 박스 안에서 시계 방향 회전 (r, c) → (c, n-1-r).
+		// O 는 모든 상태의 칸이 같다(RULES 3.3, 회전 조작 자체는 Movement 에서 실패 처리).
+		// 나머지는 박스 안에서 시계 방향 회전 (r, c) → (c, n-1-r).
 		// 열거형 생성자 안에서도 name() 은 이미 정해져 있다.
 		boolean fixed = name().equals("O");
 		for (int r = 1; r < ROTATIONS; r++) {

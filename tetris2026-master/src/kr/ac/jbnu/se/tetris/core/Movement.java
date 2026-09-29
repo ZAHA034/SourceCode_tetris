@@ -38,11 +38,11 @@ public final class Movement {
 	}
 
 	private static PieceState rotate(Grid grid, PieceState s, boolean clockwise) {
-		int to = (s.rotation() + (clockwise ? 1 : 3)) % PieceType.ROTATIONS;
 		if (s.type() == PieceType.O) {
-			// RULES 3.3: 회전 상태 값만 바뀌고 "성공한 조작"으로 치지 않는다.
-			return new PieceState(s.type(), to, s.x(), s.y(), s.lastRotation(), s.kick());
+			// RULES 3.3: O 의 회전은 언제나 실패한 조작이다. 회전 상태는 0 에 머문다.
+			return null;
 		}
+		int to = (s.rotation() + (clockwise ? 1 : 3)) % PieceType.ROTATIONS;
 		int[][] tests = Kicks.tests(s.type(), s.rotation(), clockwise);
 		for (int i = 0; i < tests.length; i++) {
 			int nx = s.x() + tests[i][0];

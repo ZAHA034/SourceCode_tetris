@@ -1,6 +1,6 @@
 # 공통 테스트 픽스처 형식
 
-> 규칙 버전 `0.1` | 상태: 초안 | 규칙: [RULES.md](RULES.md)
+> 규칙 버전 `0.2` (보드 10 × 24) | 상태: 초안 | 규칙: [RULES.md](RULES.md)
 
 Java `GameModel`과 Python 학습 환경이 같은 규칙을 구현했는지 확인하는 테스트 데이터이다. 두 쪽 테스트(JUnit 5, pytest)가 **같은 JSON 파일을 읽어** 같은 결과를 내야 한다.
 
@@ -20,7 +20,7 @@ fixtures/
   attack/      공격·콤보·B2B·퍼펙트 클리어
   garbage/     상쇄, 받기, 상승(8줄 상한), 가비지 아웃
   placement/   PlacementFinder 정규화 키 집합
-  topout/      블록 아웃, 락 아웃, 가비지 아웃
+  topout/      블록 아웃, 락 아웃 (가비지 아웃은 garbage/)
   game/        시드 + 조작 열 → 최종 상태 (통합)
 ```
 
@@ -28,10 +28,10 @@ fixtures/
 
 ```json
 {
-  "rules_version": "0.1",
+  "rules_version": "0.2",
   "type": "tspin",
   "description": "파일 전체 설명",
-  "source": "hand",
+  "source": ["hand"],
   "cases": [ { "id": "고유한 사례 이름", "...": "..." } ]
 }
 ```
@@ -40,17 +40,19 @@ fixtures/
 |---|---|
 | `rules_version` | RULES.md의 규칙 버전과 같아야 한다. 다르면 테스트 러너가 실패 처리 |
 | `type` | 디렉터리 이름과 같음. 테스트 러너가 이 값으로 사례 형식을 고른다 |
-| `source` | `hand`(손 계산), `reference-ps`(PowerShell 참조 구현), `java`, `python` 중 하나 이상 |
+| `source` | **항상 배열.** `hand`(손 계산), `reference-ps`(PowerShell 참조 구현), `java`, `python` 중 하나 이상 |
 | `cases[].id` | 파일 안에서 고유. 실패 메시지에 그대로 출력 |
 
 ## 4. 공통 값 표기
 
 | 값 | 표기 |
 |---|---|
-| 보드 | 22개 문자열(0행이 맨 위), 각 10글자. `.` 빈칸, `IJLOSTZ` 블록, `G` 가비지, `#` 종류 무관 |
-| 보드 비교 | 기본은 **채워짐/비어 있음만** 비교. `"compare": "exact"`이면 글자까지 비교 (`#`은 exact에서 쓰지 않음) |
-| 빈 행 생략 | `"board_bottom": [...]`로 아래쪽 행만 적을 수 있다. 위쪽은 빈 행으로 채워 22행을 만든다. 숨김 영역처럼 위쪽 행을 적을 때는 `"board_top": [...]`(0행부터)을 쓰고, 둘을 함께 쓸 수 있다 |
-| 블록 상태 | `{"piece": "T", "rotation": 2, "x": 3, "y": 18}` (박스 왼쪽 위 기준) |
+| 보드 | 24개 문자열(0행이 맨 위, 0~3행은 숨김 영역), 각 10글자. `.` 빈칸, `IJLOSTZ` 블록, `G` 가비지, `#` 종류 무관 |
+| 보드 비교 | 기본은 **채워짐/비어 있음만** 비교. `"compare": "exact"`이면 글자까지 비교 (`#`은 exact에서 쓰지 않음). exact는 아직 러너가 지원하지 않음(6장) |
+| 빈 행 생략 | `"board_bottom": [...]`로 아래쪽 행만 적을 수 있다(마지막 문자열이 23행). 위쪽은 빈 행으로 채워 24행을 만든다. 숨김 영역처럼 위쪽 행을 적을 때는 `"board_top": [...]`(첫 문자열이 0행)을 쓰고, 둘을 함께 쓸 수 있다. 둘을 합쳐 24행을 넘으면(겹치면) 픽스처 오류다 |
+| 기대 보드 | `expect` 안에서도 **같은 이름** `board_bottom` / `board_top`을 쓴다. 위와 같은 규칙으로 24행을 채운 뒤 **보드 전체**를 비교한다(적지 않은 행은 비어 있어야 한다). `expect`에 두 필드가 모두 없으면 보드는 비교하지 않는다 |
+| 기대 필드 | 모든 형식에서, `expect`에 **적힌 필드만** 비교한다 |
+| 블록 상태 | `{"piece": "T", "rotation": 2, "x": 3, "y": 20}` (박스 왼쪽 위 기준) |
 | 조작 | `"L" "R" "CW" "CCW" "D" "HD" "H"` |
 | 64비트 정수 | 10진 **문자열**로 쓴다(JSON 숫자는 2⁵³ 이상에서 정밀도가 깨진다) |
 
@@ -84,7 +86,9 @@ fixtures/
 }
 ```
 
-- 조작이 실패해야 하는 사례는 `"expect": { "unchanged": true }`로 적는다.
+- `last_kick`은 마지막 조작의 킥 번호(RULES 6.2, 0부터)다.
+- 조작이 실패해야 하는 사례는 `"expect": { "unchanged": true }`로 적는다. 이때 `ops`의 **모든** 조작이 실패해야 한다.
+- 시작 상태가 보드에 놓일 수 없는 자리이면 사례 자체가 잘못된 것으로 보고 실패 처리한다(`tspin`, `placement`도 같다).
 
 ### 5.3 `tspin`
 
@@ -96,13 +100,15 @@ fixtures/
   "piece": "T",
   "ops": ["CW", "D", "...", "CW", "HD"],
   "expect": {
-    "locked_cells": [[19,3],[19,4],[19,5],[20,4]],
+    "locked_cells": [[21,3],[21,4],[21,5],[22,4]],
     "spin": "full",
     "lines": 2,
-    "board_bottom_after": ["..."]
+    "board_bottom": ["..."]
   }
 }
 ```
+
+- `expect.board_bottom`은 줄 삭제까지 끝난 뒤의 보드다(RULES 7장 4단계까지).
 
 - `ops`는 블록이 고정될 때까지의 전체 조작이다. 마지막은 보통 `HD`이다.
 - `start`는 `"spawn"` 또는 블록 상태 객체.
@@ -137,8 +143,8 @@ fixtures/
 | `action.type` | 필드 | 기대 필드 |
 |---|---|---|
 | `cancel` | `attack` | `queue`, `sent` |
-| `rise` | 없음 (줄 없는 고정 1회) | `queue`, `board_bottom`, `topout` |
-| `receive` | `seed`, `player`, `attacks`(송신량 배열), `prev_hole`(없으면 `null`) | `queue` |
+| `rise` | 없음 (줄 없는 고정 1회) | `queue`, `board_bottom`/`board_top`, `topout`. 가비지 아웃 사례는 `topout`만 적는다(RULES 7장 8단계: 패배 뒤 상태는 정하지 않음) |
+| `receive` | `seed`, `player`, `attacks`(송신량 배열), `prev_hole`(이전에 받은 공격이 없으면 `null`) | `queue` |
 
 ### 5.6 `placement`
 
@@ -151,7 +157,7 @@ fixtures/
   "hold_allowed": false,
   "expect": {
     "count": 9,
-    "keys": ["h0|none|20,0;20,1;21,0;21,1", "..."],
+    "keys": ["h0|none|22,0;22,1;23,0;23,1", "..."],
     "must_include": [],
     "must_exclude": []
   }
@@ -159,17 +165,17 @@ fixtures/
 ```
 
 - `keys`가 있으면 **집합이 정확히 같아야** 한다. 너무 많아 다 적기 어려우면 `count`와 `must_include` / `must_exclude`만 쓴다.
-- 경로(조작 열)는 비교하지 않는다. 필요하면 `"path_length": {"키": 길이}`로 최단 조작 수만 확인한다.
+- 경로(조작 열)는 비교하지 않는다. 필요하면 `"path_length": {"키": 길이}`로 최단 조작 수만 확인한다. 길이는 RULES 14.2대로 `L, R, CW, CCW, D`만 센다(`H`, 마지막 `HD` 제외). 아직 러너가 지원하지 않는다.
 
 ### 5.7 `topout`
 
 ```json
 { "id": "...", "board_top": ["..."], "event": { "type": "spawn", "piece": "T" }, "expect": { "topout": "block_out" } }
-{ "id": "...", "board_top": ["..."], "event": { "type": "lock", "state": { "piece": "T", "rotation": 0, "x": 3, "y": 0 } }, "expect": { "topout": "lock_out" } }
+{ "id": "...", "board_top": ["..."], "event": { "type": "lock", "state": { "piece": "T", "rotation": 0, "x": 3, "y": 2 } }, "expect": { "topout": "lock_out" } }
 ```
 
 - `spawn`: 해당 블록을 스폰 위치에 놓을 수 있는지(블록 아웃).
-- `lock`: 주어진 상태로 곧바로 고정했을 때 락 아웃인지. 놓을 수 있는 자리인지는 검사하지 않는다.
+- `lock`: 주어진 상태로 곧바로 고정했을 때 락 아웃인지(RULES 7장 **1~3단계만**). 놓을 수 있는 자리인지와 9단계(다음 스폰, 블록 아웃)는 검사하지 않는다. 헷갈리지 않도록 `none`을 기대하는 사례는 블록이 스폰 칸(3~6열, 2~3행)을 덮지 않게 만든다.
 - 가비지 아웃은 `garbage`의 `rise` 사례로 검사한다.
 - `topout` 값: `"none" "block_out" "lock_out" "garbage_out"`.
 
@@ -181,14 +187,14 @@ fixtures/
   "seed": 12345,
   "mode": "timeless",
   "scheduler": "S-3",
-  "placements": [ { "hold": false, "cells": [[20,3],[21,3],[21,4],[21,5]] } ],
+  "placements": ["h0|none|22,3;23,3;23,4;23,5", "..."],
   "expect": {
-    "board": ["... 22행"],
+    "board_bottom": ["..."],
     "queue_preview": ["...", "..."],
     "hold": null,
     "combo": -1,
     "b2b": false,
-    "pending": [3],
+    "pending": [],
     "lines_total": 0,
     "attack_total": 0,
     "topout": "none"
@@ -196,7 +202,9 @@ fixtures/
 }
 ```
 
-- 시간 없는 모드에서 **배치(칸 집합) 열**을 순서대로 적용한다. 배치가 PlacementFinder 결과에 없으면 테스트 실패로 본다.
+- 시간 없는 모드에서 배치를 **정규화 키(RULES 14.2)** 열로 적어 순서대로 적용한다. 같은 칸이라도 spin이 다르면 공격·B2B가 달라지므로 칸만 적지 않는다. 그 키가 PlacementFinder 결과에 없으면 테스트 실패로 본다.
+- 위 예시의 `pending: []`는 배치가 10개 미만일 때의 값이다(`S-3`은 10번째 고정 뒤에 처음 보낸다).
+- `attack_total`은 상쇄 전 공격의 합이다. 1인용에서 남은 송신량은 버려지지만 여기에는 센다(RULES 7장 7단계).
 - 통합 사례는 손으로 만들기 어렵다. Java 구현으로 생성하고 Python으로 교차 확인한 뒤 `"source": ["java", "python"]`으로 표시한다.
 
 ## 6. 테스트 러너 요구 사항
@@ -206,19 +214,21 @@ fixtures/
 - **Java (지금):** [test/…/fixture/FixtureRunner.java](../test/kr/ac/jbnu/se/tetris/fixture/FixtureRunner.java). 빌드 도구가 정해지기 전까지 쓰는 `main` 러너이고 외부 라이브러리가 없다. 실행은 `powershell -ExecutionPolicy Bypass -File tools\run-fixtures.ps1`이며, 실패가 있으면 종료 코드 1을 돌려준다.
 - **Java (Gradle 도입 후):** 같은 검사를 JUnit 5 `@TestFactory`로 옮겨 사례마다 동적 테스트를 만든다.
 - **Python:** `tests/test_fixtures.py` (`pytest.mark.parametrize`로 사례마다 테스트 생성). 아직 없음.
-- 아직 러너가 지원하지 않는 필드: `placement`의 `hold_allowed: true`, `garbage` `receive`의 `prev_hole`. 이런 사례는 실패로 처리된다.
+- 아직 러너가 지원하지 않는 필드: `placement`의 `hold_allowed: true`, `garbage` `receive`에서 `null`이 **아닌** `prev_hole`(이 두 가지는 실패로 처리된다), 보드 비교의 `"compare": "exact"`와 `placement`의 `path_length`(무시된다).
 
 ## 7. 현재 픽스처와 남은 사례
 
-규칙 버전 0.1 기준 **10개 파일, 45개 사례**가 core 엔진에서 모두 통과한다(2026-09-29).
+규칙 버전 0.2(10 × 24) 기준 **10개 파일, 47개 사례**가 core 엔진에서 모두 통과한다(2026-09-29).
+
+난수(`rng`)를 뺀 36개 사례는 엔진 코드를 보지 않고 RULES.md만 읽은 독립 검증자 네 명이 기대값을 다시 계산해 **모두 일치**를 확인했다(2026-09-29, `O-rotation-always-fails`와 TSD 보드의 mini 키는 그 검증 뒤에 추가됨). 이때 나온 모호한 문장은 RULES 0.2에 반영했다.
 
 | 주제 | 있음 | 아직 없음 |
 |---|---|---|
 | `rng` | SplitMix64 검증값, 시드 2개의 스트림·가방 3개·구멍 수열·스케줄러 | Python 구현으로 교차 확인 |
-| `rotation` | I·T 벽 킥, I 바닥 킥(킥 4), 모든 킥 실패(시계·반시계) | S·Z·J·L 킥, 스폰 직후 회전 |
+| `rotation` | I·T 벽 킥, I 바닥 킥(킥 4), 모든 킥 실패(시계·반시계), O 회전은 항상 실패 | S·Z·J·L 킥, 스폰 직후 회전 |
 | `tspin` | TSD, 킥 4 승격 TSD, mini 싱글, 회전 뒤 한 칸 내려와 spin이 사라지는 사례 | 줄 없는 T-spin(보드 사례), mini 더블, TST |
 | `attack` | 9장 절차의 모든 분기 | — |
-| `garbage` | 부분 상쇄, 전부 상쇄 후 송신, 8줄 상한과 잘린 덩어리, 삽입 순서, 가비지 아웃, 받기 | `prev_hole` 이어받기 |
-| `placement` | 빈 보드의 O·I·T, TSD 자리가 있는 보드 | 홀드 포함 사례, 경로 길이 확인 |
+| `garbage` | 부분 상쇄, 전부 상쇄 후 송신, 8줄 상한과 잘린 덩어리, 삽입 순서, 가비지 아웃, 숨김 영역으로 밀려 올라가도 패배가 아닌 경우, 받기 | `prev_hole` 이어받기 |
+| `placement` | 빈 보드의 O·I·T, TSD 자리가 있는 보드(full·none·mini 키) | 홀드 포함 사례, 경로 길이 확인 |
 | `topout` | 블록 아웃(T, I), 락 아웃, 락 아웃 아님 | — |
 | `game` | — | 시드 + 배치 열 통합 사례 (GameModel 필요) |

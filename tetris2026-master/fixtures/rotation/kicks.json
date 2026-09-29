@@ -1,5 +1,5 @@
 {
-  "rules_version": "0.1",
+  "rules_version": "0.2",
   "type": "rotation",
   "description": "벽에 붙은 상태에서의 SRS 킥 (RULES 6.2). 빈 보드",
   "source": ["hand"],

@@ -1,7 +1,7 @@
 package kr.ac.jbnu.se.tetris.core;
 
 /**
- * 10 × 22 보드 (RULES 1, 2장). <b>0 행이 맨 위, 21 행이 바닥</b>이다.
+ * 10 × 24 보드 (RULES 1, 2장). <b>0 행이 맨 위, 23 행이 바닥</b>이고, 0~3 행은 화면에 그리지 않는 숨김 영역이다.
  * <p>
  * 기존 {@code Board} 는 y = 0 이 바닥이다. 두 좌표계를 섞지 않도록 이름도 다르게 두었다.
  * 보드 밖은 모두 막힌 칸으로 본다. 이동 가능 여부와 T-spin 코너 검사가 같은 규칙을 쓴다.
@@ -9,8 +9,8 @@ package kr.ac.jbnu.se.tetris.core;
 public final class Grid {
 
 	public static final int WIDTH = 10;
-	public static final int HEIGHT = 22;
-	public static final int HIDDEN_ROWS = 2;
+	public static final int HEIGHT = 24;
+	public static final int HIDDEN_ROWS = 4;
 
 	public static final int EMPTY = 0;
 	public static final int GARBAGE = 8;
