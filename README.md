@@ -27,8 +27,10 @@ gradlew.bat build      # 컴파일 + 공통 픽스처 검사
 | 명령 | 하는 일 |
 |---|---|
 | `gradlew run` | 게임 실행 (`kr.ac.jbnu.se.tetris.Tetris`) |
-| `gradlew build` | 컴파일, 테스트, 공통 픽스처 검사를 모두 수행 |
+| `gradlew build` | 컴파일과 모든 테스트(공통 픽스처 포함) |
+| `gradlew test` | 모든 테스트. 끝에 `테스트 N개: 통과 …, 실패 …` 요약이 나오고, 자세한 결과는 `build/reports/tests/test/index.html` |
 | `gradlew fixtures` | 공통 픽스처(`fixtures/`)만 실행. 규칙 엔진이 [RULES.md](docs/RULES.md)대로 동작하는지 확인 |
+| `gradlew test -PfixturesDir=<경로>` | 다른 폴더의 픽스처로 테스트 (픽스처를 고치기 전에 시험할 때) |
 | `gradlew bench --args="5000 1"` | 배치 탐색 속도 측정과 경로 검증 (블록 수, 시드) |
 
 처음 실행할 때는 Gradle 배포본(약 150MB)과 라이브러리를 내려받으므로 인터넷 연결이 필요하고 시간이 조금 걸린다.
@@ -50,6 +52,10 @@ gradlew.bat build      # 컴파일 + 공통 픽스처 검사
 |---|---|---|---|
 | Gradle (Wrapper) | 9.8.0 | 빌드 도구. `gradlew`가 내려받고 SHA-256을 확인한다 | [gradle/wrapper/gradle-wrapper.properties](gradle/wrapper/gradle-wrapper.properties) |
 | foojay-resolver-convention | 1.0.0 | JDK 21이 없으면 자동으로 내려받는 Gradle 플러그인 | [settings.gradle.kts](settings.gradle.kts) |
+| JUnit (Jupiter) | 6.1.3 | 테스트 프레임워크. JUnit 5와 같은 API(`@Test`, `@TestFactory`)이며 Java 17 이상 필요 | [build.gradle.kts](build.gradle.kts) (테스트 전용) |
+| Jackson Databind | 2.22.3 | JSON 읽기·쓰기. 지금은 픽스처를 읽는 테스트에서만 쓴다 | [build.gradle.kts](build.gradle.kts) (테스트 전용) |
+
+라이브러리는 [Maven Central](https://central.sonatype.com)에서 받는다. 버전을 올릴 때는 `build.gradle.kts`와 이 표를 함께 고친다.
 
 ## 4. IDE
 
@@ -62,7 +68,7 @@ gradlew.bat build      # 컴파일 + 공통 픽스처 검사
 build.gradle.kts, settings.gradle.kts, gradlew*   Gradle 빌드 설정
 src/main/java/kr/ac/jbnu/se/tetris/                게임 (Swing)
 src/main/java/kr/ac/jbnu/se/tetris/core/           규칙 엔진 (화면과 무관, RULES.md 구현)
-src/test/java/kr/ac/jbnu/se/tetris/fixture/        픽스처 러너, 성능 측정
+src/test/java/kr/ac/jbnu/se/tetris/fixture/        공통 픽스처 테스트(FixtureTest), 성능 측정(PlacementBench)
 fixtures/                                          Java·Python 공통 테스트 데이터 (JSON)
 docs/                                              계획서, 규칙 명세, 픽스처 형식, 진행 상황
 tools/                                             보조 스크립트

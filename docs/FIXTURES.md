@@ -211,8 +211,7 @@ fixtures/
 
 - `fixtures/` 아래 모든 `*.json`을 찾아 `type`별 검사기로 넘긴다. 모르는 `type`은 실패 처리한다(조용히 건너뛰지 않는다).
 - 실패 메시지에는 파일 경로, `id`, 기대값, 실제값을 모두 출력한다.
-- **Java (지금):** [src/test/java/…/fixture/FixtureRunner.java](../src/test/java/kr/ac/jbnu/se/tetris/fixture/FixtureRunner.java). 외부 라이브러리 없는 `main` 러너이며 `gradlew fixtures`로 실행한다(`gradlew check`, `gradlew build`에도 포함). 실패가 있으면 빌드가 실패한다.
-- **Java (다음 단계):** 같은 검사를 JUnit `@TestFactory`로 옮겨 사례마다 동적 테스트를 만든다.
+- **Java:** [src/test/java/…/fixture/FixtureTest.java](../src/test/java/kr/ac/jbnu/se/tetris/fixture/FixtureTest.java). JUnit `@TestFactory`로 파일마다 묶음 하나, 사례마다 테스트 하나를 만들고, 파일 머리(3장: 규칙 버전, type, 배열인 source, 고유한 id)도 따로 검사한다. JSON은 Jackson으로 읽는다. `gradlew fixtures`(픽스처만) 또는 `gradlew test`/`gradlew build`로 실행한다. 다른 폴더의 픽스처는 `-PfixturesDir=<경로>`로 돌린다.
 - **Python:** `tests/test_fixtures.py` (`pytest.mark.parametrize`로 사례마다 테스트 생성). 아직 없음.
 - 아직 러너가 지원하지 않는 필드: `placement`의 `hold_allowed: true`, `garbage` `receive`에서 `null`이 **아닌** `prev_hole`(이 두 가지는 실패로 처리된다), 보드 비교의 `"compare": "exact"`와 `placement`의 `path_length`(무시된다).
 

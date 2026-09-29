@@ -1,0 +1,467 @@
+package kr.ac.jbnu.se.tetris.fixture;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.DynamicContainer.dynamicContainer;
+import static org.junit.jupiter.api.DynamicTest.dynamicTest;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.DynamicNode;
+import org.junit.jupiter.api.TestFactory;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import kr.ac.jbnu.se.tetris.core.Attack;
+import kr.ac.jbnu.se.tetris.core.GarbageQueue;
+import kr.ac.jbnu.se.tetris.core.Grid;
+import kr.ac.jbnu.se.tetris.core.Locking;
+import kr.ac.jbnu.se.tetris.core.Movement;
+import kr.ac.jbnu.se.tetris.core.Op;
+import kr.ac.jbnu.se.tetris.core.PieceState;
+import kr.ac.jbnu.se.tetris.core.PieceType;
+import kr.ac.jbnu.se.tetris.core.PlacementFinder;
+import kr.ac.jbnu.se.tetris.core.SevenBag;
+import kr.ac.jbnu.se.tetris.core.Spin;
+import kr.ac.jbnu.se.tetris.core.SplitMix64;
+
+/**
+ * fixtures/ 의 공통 픽스처를 core 규칙 엔진으로 검사한다 (docs/FIXTURES.md).
+ * <p>
+ * 파일마다 묶음 하나, 사례마다 테스트 하나를 만든다. 모든 형식에서 {@code expect} 에 적힌 필드만 비교한다.
+ * 픽스처 폴더는 시스템 속성 {@code fixtures.dir}(Gradle 이 넘겨 준다)이고, 없으면 작업 폴더의 {@code fixtures} 이다.
+ */
+class FixtureTest {
+
+	static final String RULES_VERSION = "0.2";
+
+	private static final Set<String> SOURCES = Set.of("hand", "reference-ps", "java", "python");
+	private static final ObjectMapper JSON = new ObjectMapper();
+
+	@TestFactory
+	Stream<DynamicNode> fixtures() throws IOException {
+		Path root = Path.of(System.getProperty("fixtures.dir", "fixtures"));
+		List<Path> files;
+		try (Stream<Path> s = Files.walk(root)) {
+			files = s.filter(p -> p.toString().endsWith(".json")).sorted().collect(Collectors.toList());
+		}
+		assertFalse(files.isEmpty(), "픽스처 파일이 없음: " + root.toAbsolutePath());
+		return files.stream().map(f -> fileTests(root, f));
+	}
+
+	private static DynamicNode fileTests(Path root, Path file) {
+		String name = root.relativize(file).toString().replace('\\', '/');
+		JsonNode doc;
+		try {
+			doc = JSON.readTree(file.toFile());
+		} catch (IOException e) {
+			return dynamicTest(name, () -> fail("JSON 을 읽을 수 없음: " + e.getMessage(), e));
+		}
+		String type = doc.path("type").asText();
+		List<DynamicNode> tests = new ArrayList<>();
+		tests.add(dynamicTest("(파일 머리)", () -> checkHeader(name, doc)));
+		for (JsonNode c : doc.path("cases")) {
+			tests.add(dynamicTest(c.path("id").asText("(id 없음)"), () -> checkCase(type, c)));
+		}
+		return dynamicContainer(name, file.toUri(), tests.stream());
+	}
+
+	/** FIXTURES.md 3장: 규칙 버전, 디렉터리와 같은 type, 배열인 source, 파일 안에서 고유한 id. */
+	private static void checkHeader(String name, JsonNode doc) {
+		assertEquals(RULES_VERSION, text(doc, "rules_version"), "rules_version");
+		assertEquals(name.substring(0, name.indexOf('/')), text(doc, "type"), "type 은 디렉터리 이름과 같아야 함");
+		JsonNode source = req(doc, "source");
+		assertTrue(source.isArray() && source.size() > 0, "source 는 비어 있지 않은 배열이어야 함");
+		for (JsonNode s : source) {
+			assertTrue(SOURCES.contains(s.asText()), "알 수 없는 source: " + s);
+		}
+		Set<String> ids = new HashSet<>();
+		for (JsonNode c : req(doc, "cases")) {
+			assertTrue(ids.add(text(c, "id")), "id 중복: " + text(c, "id"));
+		}
+		assertFalse(ids.isEmpty(), "사례가 없음");
+	}
+
+	private static void checkCase(String type, JsonNode c) {
+		switch (type) {
+		case "rng":
+			rng(c);
+			break;
+		case "rotation":
+			rotation(c);
+			break;
+		case "tspin":
+			tspin(c);
+			break;
+		case "attack":
+			attack(c);
+			break;
+		case "garbage":
+			garbage(c);
+			break;
+		case "placement":
+			placement(c);
+			break;
+		case "topout":
+			topout(c);
+			break;
+		default:
+			// 모르는 형식을 조용히 건너뛰지 않는다 (FIXTURES.md 6장).
+			fail("모르는 type: " + type);
+		}
+	}
+
+	// ------------------------------------------------------------------ 형식별 검사
+
+	private static void rng(JsonNode c) {
+		String kind = text(c, "kind");
+		switch (kind) {
+		case "splitmix_raw":
+			assertOutputs(new SplitMix64(Long.parseUnsignedLong(text(c, "state"))), req(c, "expect_next"));
+			break;
+		case "stream_first":
+			assertOutputs(SplitMix64.stream(lng(c, "seed"), integer(c, "stream")), req(c, "expect_next"));
+			break;
+		case "bag_sequence": {
+			String expected = text(c, "expect").replace(" ", "");
+			SevenBag bag = new SevenBag(lng(c, "seed"));
+			StringBuilder actual = new StringBuilder();
+			for (int i = 0; i < expected.length(); i++) {
+				actual.append(bag.next().letter());
+			}
+			assertEquals(expected, actual.toString(), "가방 순서");
+			break;
+		}
+		case "garbage_holes": {
+			List<Integer> expected = ints(req(c, "expect"));
+			GarbageQueue q = new GarbageQueue(SplitMix64.stream(lng(c, "seed"), integer(c, "stream")));
+			for (int i = 0; i < expected.size(); i++) {
+				q.receive(1);
+			}
+			assertEquals(expected, q.chunks().stream().map(GarbageQueue.Chunk::hole).collect(Collectors.toList()),
+					"구멍 열");
+			break;
+		}
+		case "scheduler_mix": {
+			List<Integer> expected = ints(req(c, "expect"));
+			SplitMix64 r = SplitMix64.stream(lng(c, "seed"), SplitMix64.STREAM_SCHEDULER);
+			List<Integer> actual = new ArrayList<>();
+			for (int i = 0; i < expected.size(); i++) {
+				actual.add(2 + r.nextInt(3));
+			}
+			assertEquals(expected, actual, "S-mix 줄 수");
+			break;
+		}
+		default:
+			fail("모르는 rng kind: " + kind);
+		}
+	}
+
+	private static void assertOutputs(SplitMix64 r, JsonNode expected) {
+		List<String> want = new ArrayList<>();
+		List<String> got = new ArrayList<>();
+		for (JsonNode e : expected) {
+			want.add(e.asText());
+			got.add(Long.toUnsignedString(r.next()));
+		}
+		assertEquals(want, got, "출력(부호 없는 10진수)");
+	}
+
+	private static void rotation(JsonNode c) {
+		Grid grid = board(c, "board_bottom");
+		PieceState s = state(req(c, "start"));
+		requireFits(grid, s);
+		JsonNode expect = req(c, "expect");
+		boolean unchanged = expect.path("unchanged").asBoolean(false);
+		for (JsonNode o : req(c, "ops")) {
+			Op op = Op.valueOf(o.asText());
+			PieceState next = Movement.apply(grid, s, op);
+			if (unchanged) {
+				assertNull(next, () -> op + " 가 실패해야 하는데 " + next + " 로 성공");
+				continue;
+			}
+			PieceState before = s;
+			assertNotNull(next, () -> op + " 가 " + before + " 에서 실패");
+			s = next;
+		}
+		if (!unchanged) {
+			expectInt(expect, "rotation", s.rotation());
+			expectInt(expect, "x", s.x());
+			expectInt(expect, "y", s.y());
+			expectInt(expect, "last_kick", s.kick());
+		}
+	}
+
+	private static void tspin(JsonNode c) {
+		Grid grid = board(c, "board_bottom");
+		PieceType type = PieceType.valueOf(text(c, "piece"));
+		PieceState s = "spawn".equals(c.path("start").asText()) ? PieceState.spawn(type) : state(req(c, "start"));
+		requireFits(grid, s);
+		Locking.Outcome out = null;
+		for (JsonNode o : req(c, "ops")) {
+			String op = o.asText();
+			assertNull(out, "HD 뒤에 조작이 더 있음");
+			if (op.equals("HD")) {
+				out = Locking.lock(grid, Movement.hardDrop(grid, s));
+				continue;
+			}
+			PieceState next = Movement.apply(grid, s, Op.valueOf(op));
+			PieceState before = s;
+			assertNotNull(next, () -> op + " 가 " + before + " 에서 실패");
+			s = next;
+		}
+		assertNotNull(out, "ops 가 HD 로 끝나지 않음");
+		JsonNode expect = req(c, "expect");
+		if (expect.has("locked_cells")) {
+			assertEquals(cellsText(expect.get("locked_cells")), cellsText(out.cells()), "locked_cells");
+		}
+		if (expect.has("spin")) {
+			assertEquals(text(expect, "spin"), out.spin().json(), "spin");
+		}
+		expectInt(expect, "lines", out.lines());
+		expectBoard(expect, grid);
+	}
+
+	private static void attack(JsonNode c) {
+		JsonNode before = req(c, "before");
+		JsonNode ev = req(c, "event");
+		JsonNode expect = req(c, "expect");
+		Attack a = Attack.compute(integer(before, "combo"), bool(before, "b2b"), integer(ev, "lines"),
+				Spin.fromJson(text(ev, "spin")), bool(ev, "perfect_clear"));
+		expectInt(expect, "attack", a.attack());
+		expectInt(expect, "combo", a.combo());
+		if (expect.has("b2b")) {
+			assertEquals(bool(expect, "b2b"), a.b2b(), "b2b");
+		}
+	}
+
+	private static void garbage(JsonNode c) {
+		JsonNode action = req(c, "action");
+		JsonNode expect = req(c, "expect");
+		String kind = text(action, "type");
+		GarbageQueue q;
+		if (kind.equals("receive")) {
+			if (action.hasNonNull("prev_hole")) {
+				fail("null 이 아닌 prev_hole 은 아직 지원하지 않음 (FIXTURES.md 6장)");
+			}
+			int stream = integer(action, "player") == 1 ? SplitMix64.STREAM_GARBAGE_P1 : SplitMix64.STREAM_GARBAGE_P2;
+			q = new GarbageQueue(SplitMix64.stream(lng(action, "seed"), stream));
+		} else {
+			q = new GarbageQueue(new SplitMix64(0));
+		}
+		for (JsonNode ch : c.path("queue")) {
+			q.addChunk(integer(ch, "lines"), integer(ch, "hole"));
+		}
+		switch (kind) {
+		case "cancel":
+			expectInt(expect, "sent", q.cancel(integer(action, "attack")));
+			break;
+		case "rise": {
+			Grid grid = board(c, "board_bottom");
+			boolean out = q.rise(grid);
+			if (expect.has("topout")) {
+				assertEquals(text(expect, "topout"), out ? "garbage_out" : "none", "topout");
+			}
+			expectBoard(expect, grid);
+			break;
+		}
+		case "receive":
+			for (JsonNode a : req(action, "attacks")) {
+				q.receive(a.asInt());
+			}
+			break;
+		default:
+			fail("모르는 garbage action: " + kind);
+		}
+		if (expect.has("queue")) {
+			String want = stream(expect.get("queue")).map(ch -> integer(ch, "lines") + "@" + integer(ch, "hole"))
+					.collect(Collectors.joining(" "));
+			String got = q.chunks().stream().map(ch -> ch.lines() + "@" + ch.hole()).collect(Collectors.joining(" "));
+			assertEquals(want, got, "queue (줄 수@구멍 열)");
+		}
+	}
+
+	private static void placement(JsonNode c) {
+		Grid grid = board(c, "board_bottom");
+		PieceType type = PieceType.valueOf(text(c, "piece"));
+		if (c.path("hold_allowed").asBoolean(false)) {
+			fail("hold_allowed = true 는 아직 지원하지 않음 (FIXTURES.md 6장)");
+		}
+		PieceState start = "spawn".equals(c.path("start").asText()) ? PieceState.spawn(type) : state(req(c, "start"));
+		requireFits(grid, start);
+		Set<String> actual = new TreeSet<>(PlacementFinder.find(grid, start, false).keySet());
+		JsonNode expect = req(c, "expect");
+		if (expect.has("keys")) {
+			assertEquals(new TreeSet<>(texts(expect.get("keys"))), actual, "keys");
+		}
+		expectInt(expect, "count", actual.size());
+		for (String k : texts(expect.path("must_include"))) {
+			assertTrue(actual.contains(k), () -> "빠진 배치 " + k + " / 실제 " + actual);
+		}
+		for (String k : texts(expect.path("must_exclude"))) {
+			assertFalse(actual.contains(k), () -> "있으면 안 되는 배치 " + k);
+		}
+	}
+
+	private static void topout(JsonNode c) {
+		Grid grid = board(c, "board_bottom");
+		JsonNode ev = req(c, "event");
+		String actual;
+		switch (text(ev, "type")) {
+		case "spawn":
+			actual = Locking.isBlockOut(grid, PieceType.valueOf(text(ev, "piece"))) ? "block_out" : "none";
+			break;
+		case "lock":
+			actual = Locking.lock(grid, state(req(ev, "state"))).lockOut() ? "lock_out" : "none";
+			break;
+		default:
+			actual = null;
+			fail("모르는 topout event: " + text(ev, "type"));
+		}
+		assertEquals(text(req(c, "expect"), "topout"), actual, "topout");
+	}
+
+	// ------------------------------------------------------------------ 보드
+
+	/**
+	 * key 로 적은 아래쪽 행들과 {@code board_top} 으로 적은 위쪽 행들을 합쳐 24 행 보드를 만든다 (FIXTURES.md 4장).
+	 * 적지 않은 행은 빈 행이고, 위아래를 합쳐 24 행을 넘으면 픽스처 오류다.
+	 */
+	private static Grid board(JsonNode m, String key) {
+		List<String> bottom = texts(m.path(key));
+		List<String> top = texts(m.path("board_top"));
+		assertTrue(top.size() + bottom.size() <= Grid.HEIGHT,
+				() -> "board_top " + top.size() + "행 + " + key + " " + bottom.size() + "행이 " + Grid.HEIGHT + "행을 넘음");
+		Grid g = new Grid();
+		fillRows(g, key, bottom, Grid.HEIGHT - bottom.size());
+		fillRows(g, "board_top", top, 0);
+		return g;
+	}
+
+	private static void fillRows(Grid g, String key, List<String> rows, int top) {
+		for (int i = 0; i < rows.size(); i++) {
+			String row = rows.get(i);
+			int r = top + i;
+			assertEquals(Grid.WIDTH, row.length(), () -> key + " 의 " + r + "행 길이");
+			for (int col = 0; col < Grid.WIDTH; col++) {
+				int v = cellValue(row.charAt(col));
+				if (v != Grid.EMPTY) {
+					g.set(r, col, v);
+				}
+			}
+		}
+	}
+
+	private static int cellValue(char ch) {
+		switch (ch) {
+		case '.':
+			return Grid.EMPTY;
+		case 'G':
+			return Grid.GARBAGE;
+		case '#':
+			return 9;
+		default:
+			return PieceType.fromLetter(ch).code();
+		}
+	}
+
+	/** expect 에 board_bottom 이나 board_top 이 있으면 보드 전체를 채워짐/비어 있음으로 비교한다. */
+	private static void expectBoard(JsonNode expect, Grid actual) {
+		if (expect.has("board_bottom") || expect.has("board_top")) {
+			assertEquals(occupancy(board(expect, "board_bottom")), occupancy(actual), "보드 (# 채워짐, . 비어 있음)");
+		}
+	}
+
+	private static String occupancy(Grid g) {
+		StringBuilder sb = new StringBuilder("\n");
+		for (int r = 0; r < Grid.HEIGHT; r++) {
+			for (int c = 0; c < Grid.WIDTH; c++) {
+				sb.append(g.get(r, c) == Grid.EMPTY ? '.' : '#');
+			}
+			sb.append('\n');
+		}
+		return sb.toString();
+	}
+
+	private static void requireFits(Grid grid, PieceState s) {
+		assertTrue(grid.fits(s.type(), s.rotation(), s.x(), s.y()), () -> "시작 상태 " + s + " 가 보드에 놓일 수 없음 (픽스처 오류)");
+	}
+
+	// ------------------------------------------------------------------ JSON 값
+
+	private static PieceState state(JsonNode m) {
+		return new PieceState(PieceType.valueOf(text(m, "piece")), integer(m, "rotation"), integer(m, "x"),
+				integer(m, "y"), false, -1);
+	}
+
+	private static void expectInt(JsonNode expect, String field, int actual) {
+		if (expect.has(field)) {
+			assertEquals(integer(expect, field), actual, field);
+		}
+	}
+
+	private static String cellsText(int[][] cells) {
+		return Arrays.stream(cells).map(a -> a[0] + "," + a[1]).sorted().collect(Collectors.joining(";"));
+	}
+
+	private static String cellsText(JsonNode cells) {
+		return stream(cells).map(a -> a.get(0).asInt() + "," + a.get(1).asInt()).sorted().collect(Collectors.joining(";"));
+	}
+
+	private static JsonNode req(JsonNode m, String field) {
+		JsonNode v = m.get(field);
+		assertNotNull(v, () -> "필드 " + field + " 없음");
+		return v;
+	}
+
+	private static String text(JsonNode m, String field) {
+		JsonNode v = req(m, field);
+		assertTrue(v.isTextual(), () -> "필드 " + field + " 는 문자열이어야 함");
+		return v.asText();
+	}
+
+	private static long lng(JsonNode m, String field) {
+		JsonNode v = req(m, field);
+		assertTrue(v.canConvertToLong(), () -> "필드 " + field + " 는 정수여야 함");
+		return v.asLong();
+	}
+
+	private static int integer(JsonNode m, String field) {
+		JsonNode v = req(m, field);
+		assertTrue(v.canConvertToInt(), () -> "필드 " + field + " 는 정수여야 함");
+		return v.asInt();
+	}
+
+	private static boolean bool(JsonNode m, String field) {
+		return m.path(field).asBoolean(false);
+	}
+
+	private static List<Integer> ints(JsonNode array) {
+		return stream(array).map(JsonNode::asInt).collect(Collectors.toList());
+	}
+
+	private static List<String> texts(JsonNode array) {
+		return stream(array).map(JsonNode::asText).collect(Collectors.toList());
+	}
+
+	private static Stream<JsonNode> stream(JsonNode array) {
+		List<JsonNode> out = new ArrayList<>();
+		array.forEach(out::add);
+		return out.stream();
+	}
+}
