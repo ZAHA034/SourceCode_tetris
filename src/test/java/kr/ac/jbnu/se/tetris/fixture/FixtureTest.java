@@ -1,5 +1,6 @@
 package kr.ac.jbnu.se.tetris.fixture;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -27,6 +28,9 @@ import org.junit.jupiter.api.TestFactory;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import kr.ac.jbnu.se.tetris.ai.Afterstate;
+import kr.ac.jbnu.se.tetris.ai.FeatureEncoder;
+import kr.ac.jbnu.se.tetris.ai.OnnxScorer;
 import kr.ac.jbnu.se.tetris.core.Attack;
 import kr.ac.jbnu.se.tetris.core.GarbageQueue;
 import kr.ac.jbnu.se.tetris.core.Grid;
@@ -36,6 +40,7 @@ import kr.ac.jbnu.se.tetris.core.Op;
 import kr.ac.jbnu.se.tetris.core.PieceState;
 import kr.ac.jbnu.se.tetris.core.PieceType;
 import kr.ac.jbnu.se.tetris.core.PlacementFinder;
+import kr.ac.jbnu.se.tetris.core.Rules;
 import kr.ac.jbnu.se.tetris.core.SevenBag;
 import kr.ac.jbnu.se.tetris.core.Spin;
 import kr.ac.jbnu.se.tetris.core.SplitMix64;
@@ -47,8 +52,6 @@ import kr.ac.jbnu.se.tetris.core.SplitMix64;
  * 픽스처 폴더는 시스템 속성 {@code fixtures.dir}(Gradle 이 넘겨 준다)이고, 없으면 작업 폴더의 {@code fixtures} 이다.
  */
 class FixtureTest {
-
-	static final String RULES_VERSION = "0.2";
 
 	private static final Set<String> SOURCES = Set.of("hand", "reference-ps", "java", "python");
 	private static final ObjectMapper JSON = new ObjectMapper();
@@ -76,14 +79,14 @@ class FixtureTest {
 		List<DynamicNode> tests = new ArrayList<>();
 		tests.add(dynamicTest("(파일 머리)", () -> checkHeader(name, doc)));
 		for (JsonNode c : doc.path("cases")) {
-			tests.add(dynamicTest(c.path("id").asText("(id 없음)"), () -> checkCase(type, c)));
+			tests.add(dynamicTest(c.path("id").asText("(id 없음)"), () -> checkCase(type, c, file.getParent(), doc)));
 		}
 		return dynamicContainer(name, file.toUri(), tests.stream());
 	}
 
 	/** FIXTURES.md 3장: 규칙 버전, 디렉터리와 같은 type, 배열인 source, 파일 안에서 고유한 id. */
 	private static void checkHeader(String name, JsonNode doc) {
-		assertEquals(RULES_VERSION, text(doc, "rules_version"), "rules_version");
+		assertEquals(Rules.VERSION, text(doc, "rules_version"), "rules_version");
 		assertEquals(name.substring(0, name.indexOf('/')), text(doc, "type"), "type 은 디렉터리 이름과 같아야 함");
 		JsonNode source = req(doc, "source");
 		assertTrue(source.isArray() && source.size() > 0, "source 는 비어 있지 않은 배열이어야 함");
@@ -97,8 +100,15 @@ class FixtureTest {
 		assertFalse(ids.isEmpty(), "사례가 없음");
 	}
 
-	private static void checkCase(String type, JsonNode c) {
+	/**
+	 * @param dir 픽스처 파일이 있는 폴더 (model_io 의 모델 파일 경로 기준)
+	 * @param doc 픽스처 파일 전체 (model_io 의 파일 단위 필드 {@code model})
+	 */
+	private static void checkCase(String type, JsonNode c, Path dir, JsonNode doc) throws Exception {
 		switch (type) {
+		case "model_io":
+			modelIo(c, dir, doc);
+			break;
 		case "rng":
 			rng(c);
 			break;
@@ -334,6 +344,78 @@ class FixtureTest {
 			fail("모르는 topout event: " + text(ev, "type"));
 		}
 		assertEquals(text(req(c, "expect"), "topout"), actual, "topout");
+	}
+
+	/** docs/MODEL_IO.md 7장: 인코딩, 모델 실행(Python onnxruntime 결과와 비교), 모델 꼬리표. */
+	private static void modelIo(JsonNode c, Path dir, JsonNode doc) throws Exception {
+		JsonNode expect = req(c, "expect");
+		String kind = text(c, "kind");
+		switch (kind) {
+		case "encode": {
+			JsonNode d = req(c, "afterstate");
+			Afterstate a = afterstate(d);
+			if (expect.has("features")) {
+				JsonNode want = expect.get("features");
+				assertEquals(FeatureEncoder.FEATURES, want.size(), "features 길이");
+				float[] expected = new float[FeatureEncoder.FEATURES];
+				for (int i = 0; i < expected.length; i++) {
+					expected[i] = (float) want.get(i).asDouble();
+				}
+				float[] actual = new float[FeatureEncoder.FEATURES];
+				FeatureEncoder.encodeFeatures(a, actual, 0);
+				assertArrayEquals(expected, actual, 0f, "features");
+			}
+			// board 텐서는 행 우선(0 행이 맨 위)으로 편 채워짐 여부와 같아야 한다.
+			Grid g = board(d, "board_bottom");
+			float[] expectedBoard = new float[FeatureEncoder.BOARD_SIZE];
+			int filled = 0;
+			for (int r = 0; r < Grid.HEIGHT; r++) {
+				for (int col = 0; col < Grid.WIDTH; col++) {
+					boolean on = g.get(r, col) != Grid.EMPTY;
+					expectedBoard[r * Grid.WIDTH + col] = on ? 1f : 0f;
+					filled += on ? 1 : 0;
+				}
+			}
+			float[] actualBoard = new float[FeatureEncoder.BOARD_SIZE];
+			FeatureEncoder.encodeBoard(a, actualBoard, 0);
+			assertArrayEquals(expectedBoard, actualBoard, 0f, "board 텐서");
+			expectInt(expect, "board_filled", filled);
+			break;
+		}
+		case "run": {
+			List<Afterstate> states = new ArrayList<>();
+			for (JsonNode d : req(c, "afterstates")) {
+				states.add(afterstate(d));
+			}
+			double tolerance = req(expect, "tolerance").asDouble();
+			JsonNode want = req(expect, "values");
+			try (OnnxScorer scorer = OnnxScorer.load(dir.resolve(text(doc, "model")))) {
+				double[] got = scorer.score(states);
+				assertEquals(want.size(), got.length, "출력 개수");
+				for (int i = 0; i < got.length; i++) {
+					assertEquals(want.get(i).asDouble(), got[i], tolerance, "value[" + i + "]");
+				}
+			}
+			break;
+		}
+		case "metadata": {
+			try (OnnxScorer scorer = OnnxScorer.load(dir.resolve(text(doc, "model")))) {
+				expect.fieldNames().forEachRemaining(
+						k -> assertEquals(expect.get(k).asText(), scorer.metadata().get(k), "꼬리표 " + k));
+			}
+			break;
+		}
+		default:
+			fail("모르는 model_io kind: " + kind);
+		}
+	}
+
+	/** 픽스처의 afterstate 객체 (FIXTURES.md 5.9). 적지 않은 값은 MODEL_IO.md 의 기본값(콤보 -1 등). */
+	private static Afterstate afterstate(JsonNode d) {
+		List<PieceType> queue = texts(d.path("queue")).stream().map(PieceType::valueOf).collect(Collectors.toList());
+		PieceType hold = d.hasNonNull("hold") ? PieceType.valueOf(d.get("hold").asText()) : null;
+		return new Afterstate(board(d, "board_bottom"), queue, hold, d.path("combo").asInt(-1), bool(d, "b2b"),
+				d.path("lines").asInt(0), d.path("attack").asInt(0), d.path("pending").asInt(0));
 	}
 
 	// ------------------------------------------------------------------ 보드

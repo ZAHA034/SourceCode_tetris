@@ -1,3 +1,10 @@
+### Python ###
+python/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+
 ### Gradle ###
 .gradle/
 build/

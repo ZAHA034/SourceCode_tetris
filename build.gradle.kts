@@ -15,6 +15,9 @@ repositories {
 }
 
 dependencies {
+    // Python 에서 학습해 ONNX 로 내보낸 모델을 게임 안에서 실행한다 (docs/MODEL_IO.md)
+    implementation("com.microsoft.onnxruntime:onnxruntime:1.30.0")
+
     // 테스트: JUnit 6 (JUnit 5 와 같은 Jupiter API), 픽스처 JSON 읽기용 Jackson
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")

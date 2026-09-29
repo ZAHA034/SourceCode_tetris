@@ -1,0 +1,4 @@
+# Python 학습·분석 환경 (README.md 2장). 설치: python -m pip install -r python/requirements.txt
+numpy==2.4.6
+onnx==1.23.0
+onnxruntime==1.30.0

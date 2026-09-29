@@ -21,8 +21,11 @@ fixtures/
   garbage/     상쇄, 받기, 상승(8줄 상한), 가비지 아웃
   placement/   PlacementFinder 정규화 키 집합
   topout/      블록 아웃, 락 아웃 (가비지 아웃은 garbage/)
+  model_io/    학습 모델 입력 인코딩과 ONNX 실행 (docs/MODEL_IO.md). 시험용 .onnx 파일도 여기 있다
   game/        시드 + 조작 열 → 최종 상태 (통합)
 ```
+
+JSON 파일만 사례로 읽는다. `.onnx` 같은 다른 파일은 사례가 가리키는 자료다.
 
 ## 3. 공통 머리
 
@@ -207,6 +210,32 @@ fixtures/
 - `attack_total`은 상쇄 전 공격의 합이다. 1인용에서 남은 송신량은 버려지지만 여기에는 센다(RULES 7장 7단계).
 - 통합 사례는 손으로 만들기 어렵다. Java 구현으로 생성하고 Python으로 교차 확인한 뒤 `"source": ["java", "python"]`으로 표시한다.
 
+### 5.9 `model_io`
+
+[MODEL_IO.md](MODEL_IO.md) 형식 1의 인코딩과 모델 실행을 검사한다. 파일 머리에 모델 파일 이름 `"model"`(이 JSON과 같은 폴더 기준)이 있다.
+
+```json
+{
+  "rules_version": "0.2",
+  "type": "model_io",
+  "source": ["python"],
+  "model": "linear_v1.onnx",
+  "cases": [
+    { "id": "...", "kind": "encode", "afterstate": { ... },
+      "expect": { "board_filled": 12, "features": [0, 0, 1, "... 48개"] } },
+    { "id": "...", "kind": "run", "afterstates": [ { ... }, { ... } ],
+      "expect": { "values": [-0.05, -0.19], "tolerance": 1e-5 } },
+    { "id": "...", "kind": "metadata", "expect": { "tetris.model_io": "1", "tetris.rules": "0.2" } }
+  ]
+}
+```
+
+- `afterstate` 객체: `board_bottom` / `board_top`(4장 규칙), `queue`(블록 문자 0~5개), `hold`(문자 또는 `null`), `combo`(기본 −1), `b2b`(기본 false), `lines`, `attack`, `pending`(기본 0). 뜻은 MODEL_IO.md 2장.
+- `encode`: `features`는 48개 값이 **정확히** 같아야 한다. board 텐서는 보드의 채워짐 여부를 행 우선(0행이 맨 위)으로 편 것과 같아야 하고, `board_filled`는 1의 개수다.
+- `run`: 기대값은 **Python onnxruntime이 계산한 값**이다. 실행하는 쪽의 결과가 `tolerance` 안에 들어야 한다.
+- `metadata`: 모델 꼬리표(MODEL_IO.md 5장)가 적힌 값과 같아야 한다.
+- 이 폴더의 파일은 [python/tools/make_test_model.py](../python/tools/make_test_model.py)로 만든다. 손으로 고치지 않는다.
+
 ## 6. 테스트 러너 요구 사항
 
 - `fixtures/` 아래 모든 `*.json`을 찾아 `type`별 검사기로 넘긴다. 모르는 `type`은 실패 처리한다(조용히 건너뛰지 않는다).
@@ -217,7 +246,7 @@ fixtures/
 
 ## 7. 현재 픽스처와 남은 사례
 
-규칙 버전 0.2(10 × 24) 기준 **10개 파일, 47개 사례**가 core 엔진에서 모두 통과한다(2026-09-29).
+규칙 버전 0.2(10 × 24) 기준 **11개 파일, 54개 사례**가 모두 통과한다(2026-09-29). 규칙 사례 47개는 core 엔진, `model_io` 사례 7개는 Java 인코더와 Java ONNX Runtime이 검사 대상이다.
 
 난수(`rng`)를 뺀 36개 사례는 엔진 코드를 보지 않고 RULES.md만 읽은 독립 검증자 네 명이 기대값을 다시 계산해 **모두 일치**를 확인했다(2026-09-29, `O-rotation-always-fails`와 TSD 보드의 mini 키는 그 검증 뒤에 추가됨). 이때 나온 모호한 문장은 RULES 0.2에 반영했다.
 
@@ -230,4 +259,5 @@ fixtures/
 | `garbage` | 부분 상쇄, 전부 상쇄 후 송신, 8줄 상한과 잘린 덩어리, 삽입 순서, 가비지 아웃, 숨김 영역으로 밀려 올라가도 패배가 아닌 경우, 받기 | `prev_hole` 이어받기 |
 | `placement` | 빈 보드의 O·I·T, TSD 자리가 있는 보드(full·none·mini 키) | 홀드 포함 사례, 경로 길이 확인 |
 | `topout` | 블록 아웃(T, I), 락 아웃, 락 아웃 아님 | — |
+| `model_io` | 애프터스테이트 4종의 인코딩, 여러 개·한 개 실행(Python onnxruntime 값과 비교), 꼬리표 | Python 쪽 테스트(pytest)에서 같은 사례 실행, 배치에서 애프터스테이트 만들기 사례 |
 | `game` | — | 시드 + 배치 열 통합 사례 (GameModel 필요) |

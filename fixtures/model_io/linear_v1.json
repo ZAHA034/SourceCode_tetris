@@ -1,0 +1,442 @@
+{
+  "rules_version": "0.2",
+  "type": "model_io",
+  "description": "MODEL_IO.md 형식 1 의 인코딩과 시험용 선형 모델 실행 (python/tools/make_test_model.py 로 생성)",
+  "source": [
+    "python"
+  ],
+  "model": "linear_v1.onnx",
+  "cases": [
+    {
+      "id": "encode-empty",
+      "kind": "encode",
+      "afterstate": {
+        "board_bottom": [],
+        "queue": [
+          "T",
+          "I",
+          "O",
+          "S",
+          "L"
+        ]
+      },
+      "expect": {
+        "board_filled": 0,
+        "features": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "id": "encode-tsd-after",
+      "kind": "encode",
+      "afterstate": {
+        "board_bottom": [
+          "####......",
+          ".#########"
+        ],
+        "queue": [
+          "I",
+          "J",
+          "L"
+        ],
+        "hold": "T",
+        "combo": 2,
+        "b2b": true,
+        "lines": 2,
+        "attack": 5,
+        "pending": 0
+      },
+      "expect": {
+        "board_filled": 13,
+        "features": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          3,
+          1,
+          2,
+          5,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "id": "encode-garbage-rises",
+      "kind": "encode",
+      "afterstate": {
+        "board_top": [
+          "..........",
+          "..........",
+          "..........",
+          "....#....."
+        ],
+        "board_bottom": [
+          "#.#.#.#.#.",
+          ".#.#.#.#.#",
+          "##########"
+        ],
+        "queue": [
+          "Z",
+          "S",
+          "O",
+          "J"
+        ],
+        "hold": "S",
+        "combo": -1,
+        "b2b": true,
+        "lines": 0,
+        "attack": 0,
+        "pending": 3
+      },
+      "expect": {
+        "board_filled": 21,
+        "features": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          3,
+          1
+        ]
+      }
+    },
+    {
+      "id": "encode-big-combo",
+      "kind": "encode",
+      "afterstate": {
+        "board_bottom": [
+          "#########.",
+          "#########.",
+          "#.#######."
+        ],
+        "queue": [
+          "L",
+          "L",
+          "Z",
+          "T",
+          "O"
+        ],
+        "combo": 10,
+        "b2b": false,
+        "lines": 4,
+        "attack": 14,
+        "pending": 1
+      },
+      "expect": {
+        "board_filled": 26,
+        "features": [
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          11,
+          0,
+          4,
+          14,
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "id": "run-batch",
+      "kind": "run",
+      "afterstates": [
+        {
+          "board_bottom": [],
+          "queue": [
+            "T",
+            "I",
+            "O",
+            "S",
+            "L"
+          ]
+        },
+        {
+          "board_bottom": [
+            "####......",
+            ".#########"
+          ],
+          "queue": [
+            "I",
+            "J",
+            "L"
+          ],
+          "hold": "T",
+          "combo": 2,
+          "b2b": true,
+          "lines": 2,
+          "attack": 5,
+          "pending": 0
+        },
+        {
+          "board_top": [
+            "..........",
+            "..........",
+            "..........",
+            "....#....."
+          ],
+          "board_bottom": [
+            "#.#.#.#.#.",
+            ".#.#.#.#.#",
+            "##########"
+          ],
+          "queue": [
+            "Z",
+            "S",
+            "O",
+            "J"
+          ],
+          "hold": "S",
+          "combo": -1,
+          "b2b": true,
+          "lines": 0,
+          "attack": 0,
+          "pending": 3
+        },
+        {
+          "board_bottom": [
+            "#########.",
+            "#########.",
+            "#.#######."
+          ],
+          "queue": [
+            "L",
+            "L",
+            "Z",
+            "T",
+            "O"
+          ],
+          "combo": 10,
+          "b2b": false,
+          "lines": 4,
+          "attack": 14,
+          "pending": 1
+        }
+      ],
+      "expect": {
+        "values": [
+          -0.05,
+          -0.19,
+          0.18,
+          -0.91
+        ],
+        "tolerance": 1e-05
+      }
+    },
+    {
+      "id": "run-single",
+      "kind": "run",
+      "afterstates": [
+        {
+          "board_top": [
+            "..........",
+            "..........",
+            "..........",
+            "....#....."
+          ],
+          "board_bottom": [
+            "#.#.#.#.#.",
+            ".#.#.#.#.#",
+            "##########"
+          ],
+          "queue": [
+            "Z",
+            "S",
+            "O",
+            "J"
+          ],
+          "hold": "S",
+          "combo": -1,
+          "b2b": true,
+          "lines": 0,
+          "attack": 0,
+          "pending": 3
+        }
+      ],
+      "expect": {
+        "values": [
+          0.18
+        ],
+        "tolerance": 1e-05
+      }
+    },
+    {
+      "id": "metadata",
+      "kind": "metadata",
+      "expect": {
+        "tetris.model_io": "1",
+        "tetris.rules": "0.2",
+        "tetris.persona": "neutral"
+      }
+    }
+  ]
+}

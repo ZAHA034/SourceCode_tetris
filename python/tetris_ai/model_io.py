@@ -1,0 +1,112 @@
+"""학습 모델 입력 형식 (docs/MODEL_IO.md, 형식 버전 1).
+
+Java 쪽 kr.ac.jbnu.se.tetris.ai.FeatureEncoder 와 같은 값을 만들어야 한다.
+입력을 만들 때는 정수를 float32 로 바꾸는 것 말고는 계산하지 않는다(정규화는 모델 안에서).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Iterable, Sequence
+
+import numpy as np
+
+MODEL_IO_VERSION = "1"
+RULES_VERSION = "0.2"
+
+HEIGHT = 24
+WIDTH = 10
+PIECES = "IJLOSTZ"  # RULES 5.3 기준 순서, Java PieceType 선언 순서
+QUEUE_SLOTS = 5
+FEATURES = 48
+
+# features 의 위치 (MODEL_IO.md 3.2)
+QUEUE_OFFSET = 0
+HOLD_OFFSET = QUEUE_SLOTS * len(PIECES)  # 35
+COMBO = HOLD_OFFSET + len(PIECES)  # 42
+B2B = COMBO + 1  # 43
+LINES = B2B + 1  # 44
+ATTACK = LINES + 1  # 45
+PENDING = ATTACK + 1  # 46
+GARBAGE_RISES = PENDING + 1  # 47
+assert GARBAGE_RISES + 1 == FEATURES
+
+
+@dataclass(frozen=True)
+class Afterstate:
+    """블록을 놓고 RULES 7장 1~7단계까지 진행한 상태 (MODEL_IO.md 2장)."""
+
+    board: tuple[str, ...]  # 24 개 문자열, 각 10 글자. '.' 이 빈칸, 나머지는 채워진 칸
+    queue: tuple[str, ...] = ()
+    hold: str | None = None
+    combo: int = -1
+    b2b: bool = False
+    lines: int = 0
+    attack: int = 0
+    pending: int = 0
+
+    def __post_init__(self) -> None:
+        if len(self.board) != HEIGHT or any(len(row) != WIDTH for row in self.board):
+            raise ValueError(f"board 는 {HEIGHT} 행 x {WIDTH} 열이어야 함")
+        if len(self.queue) > QUEUE_SLOTS:
+            raise ValueError(f"queue 는 최대 {QUEUE_SLOTS} 개")
+        for p in (*self.queue, *([self.hold] if self.hold else [])):
+            if p not in PIECES:
+                raise ValueError(f"알 수 없는 블록: {p}")
+        if self.combo < -1 or not 0 <= self.lines <= 4 or self.attack < 0 or self.pending < 0:
+            raise ValueError("combo >= -1, 0 <= lines <= 4, attack >= 0, pending >= 0 이어야 함")
+
+
+def pad_board(bottom: Sequence[str] = (), top: Sequence[str] = ()) -> tuple[str, ...]:
+    """픽스처 표기(FIXTURES.md 4장)의 board_bottom / board_top 을 24 행으로 채운다."""
+    if len(top) + len(bottom) > HEIGHT:
+        raise ValueError("board_top + board_bottom 이 24 행을 넘음")
+    rows = ["." * WIDTH] * HEIGHT
+    for i, row in enumerate(top):
+        rows[i] = row
+    for i, row in enumerate(bottom):
+        rows[HEIGHT - len(bottom) + i] = row
+    return tuple(rows)
+
+
+def encode_board(a: Afterstate) -> np.ndarray:
+    """board 텐서 한 개: float32 [24, 10], 채워진 칸 1.0."""
+    return np.array([[0.0 if ch == "." else 1.0 for ch in row] for row in a.board], dtype=np.float32)
+
+
+def encode_features(a: Afterstate) -> np.ndarray:
+    """features 텐서 한 개: float32 [48] (MODEL_IO.md 3.2)."""
+    f = np.zeros(FEATURES, dtype=np.float32)
+    for k, piece in enumerate(a.queue):
+        f[QUEUE_OFFSET + 7 * k + PIECES.index(piece)] = 1
+    if a.hold:
+        f[HOLD_OFFSET + PIECES.index(a.hold)] = 1
+    f[COMBO] = a.combo + 1
+    f[B2B] = 1 if a.b2b else 0
+    f[LINES] = a.lines
+    f[ATTACK] = a.attack
+    f[PENDING] = a.pending
+    f[GARBAGE_RISES] = 1 if a.lines == 0 and a.pending > 0 else 0
+    return f
+
+
+def encode_batch(states: Iterable[Afterstate]) -> tuple[np.ndarray, np.ndarray]:
+    """후보 N 개를 한 번에: board [N, 24, 10], features [N, 48]."""
+    states = list(states)
+    boards = np.stack([encode_board(a) for a in states]) if states else np.zeros((0, HEIGHT, WIDTH), np.float32)
+    feats = np.stack([encode_features(a) for a in states]) if states else np.zeros((0, FEATURES), np.float32)
+    return boards, feats
+
+
+def afterstate_from_json(d: dict) -> Afterstate:
+    """픽스처의 afterstate 객체를 읽는다 (FIXTURES.md 5.9)."""
+    return Afterstate(
+        board=pad_board(d.get("board_bottom", ()), d.get("board_top", ())),
+        queue=tuple(d.get("queue", ())),
+        hold=d.get("hold"),
+        combo=d.get("combo", -1),
+        b2b=d.get("b2b", False),
+        lines=d.get("lines", 0),
+        attack=d.get("attack", 0),
+        pending=d.get("pending", 0),
+    )

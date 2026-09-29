@@ -54,38 +54,71 @@ gradlew.bat build      # 컴파일 + 공통 픽스처 검사
 | foojay-resolver-convention | 1.0.0 | JDK 21이 없으면 자동으로 내려받는 Gradle 플러그인 | [settings.gradle.kts](settings.gradle.kts) |
 | JUnit (Jupiter) | 6.1.3 | 테스트 프레임워크. JUnit 5와 같은 API(`@Test`, `@TestFactory`)이며 Java 17 이상 필요 | [build.gradle.kts](build.gradle.kts) (테스트 전용) |
 | Jackson Databind | 2.22.3 | JSON 읽기·쓰기. 지금은 픽스처를 읽는 테스트에서만 쓴다 | [build.gradle.kts](build.gradle.kts) (테스트 전용) |
+| ONNX Runtime (Java) | 1.30.0 | Python에서 학습해 내보낸 `.onnx` 모델을 게임 안에서 실행 ([docs/MODEL_IO.md](docs/MODEL_IO.md)). Windows·macOS·Linux용 실행 파일이 jar에 들어 있다 | [build.gradle.kts](build.gradle.kts) |
 
 라이브러리는 [Maven Central](https://central.sonatype.com)에서 받는다. 버전을 올릴 때는 `build.gradle.kts`와 이 표를 함께 고친다.
 
-## 4. IDE
+## 4. Python 환경 (학습·분석)
+
+게임 실행에는 필요 없다. 학습 모델을 만들거나 분석할 때만 쓴다. 가상환경은 `python/.venv`에 만들고 저장소에는 올리지 않는다.
+
+```bash
+# 가상환경 만들기 (처음 한 번)
+python -m venv python/.venv          # Windows 에서 python 이 없으면: py -3.11 -m venv python/.venv
+
+# 가상환경 켜기
+python\.venv\Scripts\activate        # Windows (PowerShell 이면 python\.venv\Scripts\Activate.ps1)
+source python/.venv/bin/activate     # macOS / Linux
+
+# 패키지 설치
+python -m pip install -r python/requirements.txt
+
+# 시험용 ONNX 모델과 fixtures/model_io 사례 다시 만들기
+python python/tools/make_test_model.py
+```
+
+| 패키지 | 버전 | 용도 |
+|---|---|---|
+| numpy | 2.4.6 | 모델 입력 텐서 만들기 |
+| onnx | 1.23.0 | ONNX 모델 만들기·검사 |
+| onnxruntime | 1.30.0 | 내보낸 모델을 Python에서 실행해 확인. Java 쪽 ONNX Runtime과 같은 버전으로 맞춘다 |
+
+버전은 [python/requirements.txt](python/requirements.txt)에 고정한다. 학습을 시작하면 PyTorch 등이 추가된다.
+
+## 5. IDE
 
 - **IntelliJ IDEA:** `File > Open`으로 저장소 폴더(또는 `build.gradle.kts`)를 열면 Gradle 프로젝트로 인식한다. 프로젝트 JDK는 21로 맞춘다. `.idea/`, `*.iml`은 저장소에 올리지 않는다.
 - **VS Code:** "Extension Pack for Java"와 "Gradle for Java" 확장을 설치하고 폴더를 연다.
 
-## 5. 폴더 구조
+## 6. 폴더 구조
 
 ```
 build.gradle.kts, settings.gradle.kts, gradlew*   Gradle 빌드 설정
 src/main/java/kr/ac/jbnu/se/tetris/                게임 (Swing)
 src/main/java/kr/ac/jbnu/se/tetris/core/           규칙 엔진 (화면과 무관, RULES.md 구현)
-src/test/java/kr/ac/jbnu/se/tetris/fixture/        공통 픽스처 테스트(FixtureTest), 성능 측정(PlacementBench)
-fixtures/                                          Java·Python 공통 테스트 데이터 (JSON)
-docs/                                              계획서, 규칙 명세, 픽스처 형식, 진행 상황
+src/main/java/kr/ac/jbnu/se/tetris/ai/             AI: 애프터스테이트, 모델 입력 인코더, 점수 매기기(ONNX, 기준 AI)
+src/test/java/kr/ac/jbnu/se/tetris/                테스트: 공통 픽스처(FixtureTest), AI 단위 테스트, 성능 측정(PlacementBench)
+fixtures/                                          Java·Python 공통 테스트 데이터 (JSON, 시험용 .onnx)
+python/tetris_ai/                                  Python 패키지 (모델 입력 형식 등)
+python/tools/                                      Python 보조 스크립트
+docs/                                              계획서, 규칙 명세, 픽스처 형식, 모델 입출력 형식, 진행 상황
 tools/                                             보조 스크립트
 REFACTORING.md                                     기존 코드 정리 기록 (2026-09-26)
 ```
 
-## 6. 보조 도구
+## 7. 보조 도구
 
 | 파일 | 용도 | 실행 |
 |---|---|---|
 | [tools/rng_reference.ps1](tools/rng_reference.ps1) | 난수 픽스처 기대값을 따로 계산하는 참조 구현 | Windows PowerShell: `powershell -ExecutionPolicy Bypass -File tools\rng_reference.ps1` |
+| [python/tools/make_test_model.py](python/tools/make_test_model.py) | 시험용 ONNX 모델과 `fixtures/model_io` 사례 생성 | 4장의 Python 환경에서 `python python/tools/make_test_model.py` |
 
-## 7. 문서
+## 8. 문서
 
 | 문서 | 내용 |
 |---|---|
 | [docs/PLAN.md](docs/PLAN.md) | 구현 계획서 |
 | [docs/RULES.md](docs/RULES.md) | 대전 규칙 명세. Java와 Python이 똑같이 구현해야 하는 유일한 기준 |
 | [docs/FIXTURES.md](docs/FIXTURES.md) | 공통 픽스처 형식 |
+| [docs/MODEL_IO.md](docs/MODEL_IO.md) | 학습 모델(ONNX) 입력·출력 형식과 꼬리표 |
 | [docs/PROGRESS.md](docs/PROGRESS.md) | 진행 상황과 결정 사항 |
