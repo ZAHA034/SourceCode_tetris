@@ -1,5 +1,5 @@
 {
-  "rules_version": "0.2",
+  "rules_version": "0.3",
   "type": "model_io",
   "description": "MODEL_IO.md 형식 1 의 인코딩과 시험용 선형 모델 실행 (python/tools/make_test_model.py 로 생성)",
   "source": [
@@ -434,7 +434,7 @@
       "kind": "metadata",
       "expect": {
         "tetris.model_io": "1",
-        "tetris.rules": "0.2",
+        "tetris.rules": "0.3",
         "tetris.persona": "neutral"
       }
     }

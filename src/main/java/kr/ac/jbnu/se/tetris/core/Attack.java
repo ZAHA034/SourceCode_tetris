@@ -4,9 +4,11 @@ package kr.ac.jbnu.se.tetris.core;
 public final class Attack {
 
 	private static final int[] COMBO_BONUS = { 0, 1, 1, 2, 2, 3, 3, 4, 4, 4, 5 };
-	private static final int[] NORMAL = { 0, 0, 1, 2, 4 };
+	/** 규칙 0.3(과제 3번): 지운 줄 수만큼 공격한다. 한 줄을 지우면 상대에게 한 줄. */
+	private static final int[] NORMAL = { 0, 1, 2, 3, 4 };
 	private static final int[] TSPIN_FULL = { 0, 2, 4, 6 };
-	private static final int[] TSPIN_MINI = { 0, 0, 1 };
+	/** mini 는 일반 클리어와 같은 줄 수. 대신 B2B 대상이다. */
+	private static final int[] TSPIN_MINI = { 0, 1, 2 };
 	private static final int PERFECT_CLEAR_BONUS = 10;
 
 	private final int attack;

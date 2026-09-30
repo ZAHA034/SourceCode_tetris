@@ -83,7 +83,8 @@ class AfterstateBuilderTest {
 
 	@Test
 	void attackCancelsPending() {
-		// 23행이 4~5열만 비어 있다. O 를 넣으면 한 줄(싱글)을 지운다. 콤보 2 → 3, 보너스 COMBO[3] = 2.
+		// 23행이 4~5열만 비어 있다. O 를 넣으면 한 줄(싱글)을 지운다.
+		// 규칙 0.3: 싱글 1 + 콤보 2 → 3 의 보너스 COMBO[3] 2 = 공격 3.
 		Grid g = new Grid();
 		for (int c = 0; c < Grid.WIDTH; c++) {
 			if (c != 4 && c != 5) {
@@ -92,13 +93,13 @@ class AfterstateBuilderTest {
 		}
 		Placement p = PlacementFinder.find(g, PieceState.spawn(PieceType.O), false)
 				.get("h0|none|22,4;22,5;23,4;23,5");
-		AfterstateBuilder.Context ctx = new AfterstateBuilder.Context(PieceType.O, null, PREVIEW, 2, true, 3);
+		AfterstateBuilder.Context ctx = new AfterstateBuilder.Context(PieceType.O, null, PREVIEW, 2, true, 5);
 		Afterstate a = AfterstateBuilder.build(g, p, ctx);
 		assertEquals(1, a.lines());
-		assertEquals(2, a.attack());
+		assertEquals(3, a.attack());
 		assertEquals(3, a.combo());
 		assertFalse(a.b2b(), "일반 싱글은 B2B 를 끊는다");
-		assertEquals(1, a.pending(), "대기 3줄 - 공격 2줄");
+		assertEquals(2, a.pending(), "대기 5줄 - 공격 3줄");
 		assertFalse(a.garbageRises());
 		assertEquals(2, countFilled(a), "지운 줄 위에 O 의 윗줄 두 칸만 남는다");
 	}

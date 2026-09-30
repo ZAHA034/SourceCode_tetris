@@ -12,7 +12,7 @@ from typing import Iterable, Sequence
 import numpy as np
 
 MODEL_IO_VERSION = "1"
-RULES_VERSION = "0.2"
+RULES_VERSION = "0.3"
 
 HEIGHT = 24
 WIDTH = 10

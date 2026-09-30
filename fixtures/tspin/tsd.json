@@ -1,5 +1,5 @@
 {
-  "rules_version": "0.2",
+  "rules_version": "0.3",
   "type": "tspin",
   "description": "T-spin 더블 기본형. 회전으로 자리에 들어간 뒤 거리 0 하드드롭으로 고정 (RULES 6.1, 8)",
   "source": ["hand"],

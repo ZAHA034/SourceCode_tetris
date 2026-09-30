@@ -1,6 +1,6 @@
 # 공통 테스트 픽스처 형식
 
-> 규칙 버전 `0.2` (보드 10 × 24) | 상태: 초안 | 규칙: [RULES.md](RULES.md)
+> 규칙 버전 `0.3` (보드 10 × 24, 과제 3번 공격표) | 상태: 초안 | 규칙: [RULES.md](RULES.md)
 
 Java 규칙 엔진(`core`, 이후 `GameModel`)과 Python 학습 환경이 같은 규칙을 구현했는지 확인하는 테스트 데이터이다. 두 쪽 테스트(JUnit 6 Jupiter, pytest)가 **같은 JSON 파일을 읽어** 같은 결과를 내야 한다.
 
@@ -31,7 +31,7 @@ JSON 파일만 사례로 읽는다. `.onnx` 같은 다른 파일은 사례가 �
 
 ```json
 {
-  "rules_version": "0.2",
+  "rules_version": "0.3",
   "type": "tspin",
   "description": "파일 전체 설명",
   "source": ["hand"],
@@ -231,7 +231,7 @@ JSON 파일만 사례로 읽는다. `.onnx` 같은 다른 파일은 사례가 �
 
 ```json
 {
-  "rules_version": "0.2",
+  "rules_version": "0.3",
   "type": "model_io",
   "source": ["python"],
   "model": "linear_v1.onnx",
@@ -240,7 +240,7 @@ JSON 파일만 사례로 읽는다. `.onnx` 같은 다른 파일은 사례가 �
       "expect": { "board_filled": 12, "features": [0, 0, 1, "... 48개"] } },
     { "id": "...", "kind": "run", "afterstates": [ { ... }, { ... } ],
       "expect": { "values": [-0.05, -0.19], "tolerance": 1e-5 } },
-    { "id": "...", "kind": "metadata", "expect": { "tetris.model_io": "1", "tetris.rules": "0.2" } }
+    { "id": "...", "kind": "metadata", "expect": { "tetris.model_io": "1", "tetris.rules": "0.3" } }
   ]
 }
 ```
@@ -261,9 +261,9 @@ JSON 파일만 사례로 읽는다. `.onnx` 같은 다른 파일은 사례가 �
 
 ## 7. 현재 픽스처와 남은 사례
 
-규칙 버전 0.2(10 × 24) 기준 **12개 파일, 58개 사례**가 모두 통과한다(2026-09-30). 규칙 사례 47개는 core 엔진, `game` 사례 4개는 `GameModel`, `model_io` 사례 7개는 Java 인코더와 Java ONNX Runtime이 검사 대상이다.
+규칙 버전 0.3 기준 **12개 파일, 60개 사례**가 모두 통과한다(2026-09-30). 규칙 사례 49개는 core 엔진, `game` 사례 4개는 `GameModel`, `model_io` 사례 7개는 Java 인코더와 Java ONNX Runtime이 검사 대상이다.
 
-규칙 사례 중 난수(`rng`)를 뺀 35개는 엔진 코드를 보지 않고 RULES.md만 읽은 독립 검증자 네 명이 기대값을 다시 계산해 **모두 일치**를 확인했다(2026-09-29). 그 뒤에 추가한 `O-rotation-always-fails`와 TSD 보드의 mini 키, `model_io` 사례는 이 독립 검증에 들어가지 않았다. 이때 나온 모호한 문장은 RULES 0.2에 반영했다.
+규칙 사례 중 난수(`rng`)를 뺀 35개는(규칙 0.2 당시) 엔진 코드를 보지 않고 RULES.md만 읽은 독립 검증자 네 명이 기대값을 다시 계산해 **모두 일치**를 확인했다(2026-09-29). 그 뒤에 추가한 `O-rotation-always-fails`와 TSD 보드의 mini 키, `model_io` 사례는 이 독립 검증에 들어가지 않았다. 이때 나온 모호한 문장은 RULES 0.2에 반영했다. 0.3에서 공격표를 바꾸며 `attack` 사례의 기대값 7개를 손으로 다시 계산했고 사례 2개(`single-first`, `triple-breaks-b2b`)를 더했다.
 
 | 주제 | 있음 | 아직 없음 |
 |---|---|---|

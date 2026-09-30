@@ -1,5 +1,5 @@
 {
-  "rules_version": "0.2",
+  "rules_version": "0.3",
   "type": "topout",
   "description": "블록 아웃과 락 아웃 (RULES 11). 가비지 아웃은 garbage/queue.json 의 rise-garbage-out",
   "source": ["hand"],

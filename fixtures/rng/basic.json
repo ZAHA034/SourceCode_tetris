@@ -1,5 +1,5 @@
 {
-  "rules_version": "0.2",
+  "rules_version": "0.3",
   "type": "rng",
   "description": "SplitMix64 검증값, 스트림 파생(RULES 5.2), 7-bag(5.3), 가비지 구멍(5.4), S-mix 스케줄러(13)",
   "source": ["reference-ps", "java"],

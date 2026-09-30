@@ -1,5 +1,5 @@
 {
-  "rules_version": "0.2",
+  "rules_version": "0.3",
   "type": "placement",
   "description": "빈 보드에서의 배치 집합 (RULES 14). 홀드 사용 안 함",
   "source": ["hand"],

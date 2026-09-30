@@ -1,5 +1,5 @@
 {
-  "rules_version": "0.2",
+  "rules_version": "0.3",
   "type": "placement",
   "description": "TSD 자리가 있는 보드에서 spin 종류가 배치 키를 가르는지 (RULES 14.2)",
   "source": ["hand"],

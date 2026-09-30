@@ -1,5 +1,5 @@
 {
-  "rules_version": "0.2",
+  "rules_version": "0.3",
   "type": "rotation",
   "description": "바닥 킥(킥 4)과 모든 킥이 실패하는 경우 (RULES 6.1, 6.2)",
   "source": ["hand"],

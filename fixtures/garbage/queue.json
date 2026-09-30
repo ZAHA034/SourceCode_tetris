@@ -1,5 +1,5 @@
 {
-  "rules_version": "0.2",
+  "rules_version": "0.3",
   "type": "garbage",
   "description": "상쇄(RULES 10.1), 받기(10.2), 상승과 8줄 상한·삽입 순서(10.3), 가비지 아웃(11)",
   "source": ["hand", "reference-ps"],

@@ -1,5 +1,5 @@
 {
-  "rules_version": "0.2",
+  "rules_version": "0.3",
   "type": "tspin",
   "description": "T-spin mini, 킥 4 승격, 스폰에서 회전한 뒤 소프트드롭으로 내려와 마지막 조작이 이동이라 spin 이 없는 경우 (RULES 6.1, 8)",
   "source": ["hand"],

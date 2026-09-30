@@ -1,5 +1,5 @@
 {
-  "rules_version": "0.2",
+  "rules_version": "0.3",
   "type": "game",
   "description": "시간 없는 모드 한 판 진행 (RULES 4, 7, 10, 11장). 시드 0 의 블록 순서: I S O T J Z L | Z S T J O L I | O L J Z T I S",
   "source": ["hand"],
