@@ -36,6 +36,11 @@ public final class SplitMix64 {
 		return new SplitMix64(s);
 	}
 
+	/** 같은 위치에서 이어지는 독립된 복사본. 이후 두 생성기는 같은 수열을 따로 낸다. */
+	public SplitMix64 copy() {
+		return new SplitMix64(state);
+	}
+
 	public long next() {
 		state += GOLDEN_GAMMA;
 		long z = state;

@@ -5,24 +5,23 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
+import kr.ac.jbnu.se.tetris.core.GameModel;
 import kr.ac.jbnu.se.tetris.core.Grid;
 import kr.ac.jbnu.se.tetris.core.Locking;
 import kr.ac.jbnu.se.tetris.core.Movement;
 import kr.ac.jbnu.se.tetris.core.Op;
 import kr.ac.jbnu.se.tetris.core.PieceState;
-import kr.ac.jbnu.se.tetris.core.PieceType;
-import kr.ac.jbnu.se.tetris.core.PlacementFinder;
 import kr.ac.jbnu.se.tetris.core.PlacementFinder.Placement;
-import kr.ac.jbnu.se.tetris.core.SevenBag;
 import kr.ac.jbnu.se.tetris.core.SplitMix64;
 import kr.ac.jbnu.se.tetris.core.TSpinDetector;
 
 /**
  * PlacementFinder 의 속도 측정과 경로 검증 (계획서 11장 "블록당 처리 시간 측정").
  * <p>
- * 아주 단순한 평가(높이·구멍)로 스스로 쌓으면서 실제 게임과 비슷한 보드를 만든다. 매 블록마다
- * 현재 블록과 홀드 블록 두 번 탐색하고(홀드 포함 1수 탐색에 해당), 모든 배치의 경로를 처음부터
- * 다시 재생해 같은 칸·같은 spin 에 도착하는지 확인한다. 휴리스틱 AI 가 아니며 성능은 의미가 없다.
+ * {@link GameModel} 로 한 판씩 진행하면서, 아주 단순한 평가(높이·구멍)로 스스로 쌓아 실제 게임과 비슷한 보드를
+ * 만든다. 매 블록마다 현재 블록과 홀드 블록 두 번 탐색하고(홀드 포함 1수 탐색에 해당), 모든 배치의 경로를 처음부터
+ * 다시 재생해 같은 칸·같은 spin 에 도착하는지 확인한다. GameModel 의 홀드·가방 진행을 오래 돌려 보는 시험도 된다.
+ * 휴리스틱 AI 가 아니며 성능은 의미가 없다.
  * <p>
  * 실행: {@code java ... PlacementBench [블록 수] [시드]}
  */
@@ -32,10 +31,8 @@ public final class PlacementBench {
 		int pieces = args.length > 0 ? Integer.parseInt(args[0]) : 5000;
 		long seed = args.length > 1 ? Long.parseLong(args[1]) : 1;
 
-		SevenBag bag = new SevenBag(seed);
 		SplitMix64 noise = SplitMix64.stream(seed, SplitMix64.STREAM_SCHEDULER);
-		Grid grid = new Grid();
-		PieceType hold = null;
+		GameModel game = new GameModel(seed, 1, GameModel.Scheduler.NONE);
 		List<Long> perPieceNanos = new ArrayList<>();
 		List<Integer> counts = new ArrayList<>();
 		int games = 1;
@@ -45,45 +42,31 @@ public final class PlacementBench {
 		int warmup = Math.min(500, pieces / 5);
 
 		for (int i = 0; i < pieces + warmup; i++) {
-			PieceType cur = bag.next();
-			PieceType alt = hold != null ? hold : bag.peek(0);
-
+			Grid grid = game.grid();
 			long t0 = System.nanoTime();
-			Map<String, Placement> a = PlacementFinder.find(grid, PieceState.spawn(cur), false);
-			Map<String, Placement> b = alt == cur ? Map.of() : PlacementFinder.find(grid, PieceState.spawn(alt), true);
+			Map<String, Placement> all = game.placements(); // 현재 블록 + 홀드 블록, BFS 두 번
 			long t1 = System.nanoTime();
 			if (i >= warmup) {
 				perPieceNanos.add(t1 - t0);
-				counts.add(a.size() + b.size());
+				counts.add(all.size());
 			}
 
-			List<Placement> all = new ArrayList<>(a.values());
-			all.addAll(b.values());
-			for (Placement p : all) {
+			for (Placement p : all.values()) {
 				verifyPath(grid, p);
 				checkedPaths++;
 			}
 
 			Placement pick = null;
 			double bestScore = Double.NEGATIVE_INFINITY;
-			for (Placement p : all) {
+			for (Placement p : all.values()) {
 				double s = score(grid, p) + noise.nextInt(1000) / 1e6;
 				if (s > bestScore) {
 					bestScore = s;
 					pick = p;
 				}
 			}
-			boolean lost = pick == null || Locking.lock(grid, pick.state()).lockOut();
-			if (!lost && pick.hold()) {
-				if (hold == null) {
-					bag.next(); // 홀드가 비어 있었으면 다음 블록을 꺼내 놓은 것이다
-				}
-				hold = cur;
-			}
-			// 가방과 홀드를 갱신한 뒤에 봐야 실제로 다음에 나올 블록의 블록 아웃을 검사한다.
-			if (lost || Locking.isBlockOut(grid, bag.peek(0))) {
-				grid = new Grid();
-				hold = null;
+			if (pick == null || game.apply(pick).topout() != GameModel.Topout.NONE) {
+				game = new GameModel(seed + games, 1, GameModel.Scheduler.NONE);
 				games++;
 			}
 		}

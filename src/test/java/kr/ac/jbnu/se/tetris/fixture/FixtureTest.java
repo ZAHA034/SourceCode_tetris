@@ -33,6 +33,7 @@ import kr.ac.jbnu.se.tetris.ai.Afterstate;
 import kr.ac.jbnu.se.tetris.ai.FeatureEncoder;
 import kr.ac.jbnu.se.tetris.ai.OnnxScorer;
 import kr.ac.jbnu.se.tetris.core.Attack;
+import kr.ac.jbnu.se.tetris.core.GameModel;
 import kr.ac.jbnu.se.tetris.core.GarbageQueue;
 import kr.ac.jbnu.se.tetris.core.Grid;
 import kr.ac.jbnu.se.tetris.core.Locking;
@@ -109,6 +110,9 @@ class FixtureTest {
 		switch (type) {
 		case "model_io":
 			modelIo(c, dir, doc);
+			break;
+		case "game":
+			game(c);
 			break;
 		case "rng":
 			rng(c);
@@ -349,6 +353,57 @@ class FixtureTest {
 			fail("모르는 topout event: " + text(ev, "type"));
 		}
 		assertEquals(text(req(c, "expect"), "topout"), actual, "topout");
+	}
+
+	/** FIXTURES.md 5.8: 시드와 처음 보드에서 단계(배치 키 또는 공격 받기)를 차례로 적용한 뒤의 상태. */
+	private static void game(JsonNode c) {
+		assertEquals("timeless", c.path("mode").asText("timeless"), "지금은 시간 없는 모드(timeless)만 지원");
+		GameModel g = new GameModel(lng(c, "seed"), c.path("player").asInt(1),
+				GameModel.Scheduler.fromJson(c.path("scheduler").asText("none")), board(c, "board_bottom"));
+		int n = 0;
+		for (JsonNode step : req(c, "steps")) {
+			final int no = ++n;
+			assertFalse(g.isOver(), () -> no + "단계 전에 이미 게임이 끝남: " + g.topout().json());
+			if (step.isTextual()) {
+				String key = step.asText();
+				assertTrue(g.placements().containsKey(key), () -> no + "단계: 지금 둘 수 없는 배치 " + key);
+				g.applyKey(key);
+			} else if (step.has("receive")) {
+				g.receive(integer(step, "receive"));
+			} else {
+				fail(no + "단계: 모르는 단계 " + step);
+			}
+		}
+		JsonNode expect = req(c, "expect");
+		if (expect.has("topout")) {
+			assertEquals(text(expect, "topout"), g.topout().json(), "topout");
+		}
+		expectBoard(expect, g.grid());
+		if (expect.has("current")) {
+			assertEquals(text(expect, "current"), g.current().name(), "current");
+		}
+		if (expect.has("queue_preview")) {
+			assertEquals(texts(expect.get("queue_preview")),
+					g.preview().stream().map(PieceType::name).collect(Collectors.toList()), "queue_preview");
+		}
+		if (expect.has("hold")) {
+			String want = expect.get("hold").isNull() ? null : expect.get("hold").asText();
+			assertEquals(want, g.hold() == null ? null : g.hold().name(), "hold");
+		}
+		expectInt(expect, "combo", g.combo());
+		if (expect.has("b2b")) {
+			assertEquals(bool(expect, "b2b"), g.b2b(), "b2b");
+		}
+		if (expect.has("pending")) {
+			String want = stream(expect.get("pending")).map(ch -> integer(ch, "lines") + "@" + integer(ch, "hole"))
+					.collect(Collectors.joining(" "));
+			String got = g.pending().stream().map(ch -> ch.lines() + "@" + ch.hole()).collect(Collectors.joining(" "));
+			assertEquals(want, got, "pending (줄 수@구멍 열)");
+		}
+		expectInt(expect, "pieces", g.pieces());
+		expectInt(expect, "lines_total", g.linesTotal());
+		expectInt(expect, "attack_total", g.attackTotal());
+		expectInt(expect, "sent_total", g.sentTotal());
 	}
 
 	/** docs/MODEL_IO.md 7장: 인코딩, 모델 실행(Python onnxruntime 결과와 비교), 모델 꼬리표. */

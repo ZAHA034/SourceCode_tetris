@@ -187,28 +187,43 @@ JSON 파일만 사례로 읽는다. `.onnx` 같은 다른 파일은 사례가 �
 ```json
 {
   "id": "...",
-  "seed": 12345,
+  "seed": 0,
+  "player": 1,
   "mode": "timeless",
-  "scheduler": "S-3",
-  "placements": ["h0|none|22,3;23,3;23,4;23,5", "..."],
+  "scheduler": "none",
+  "board_bottom": ["#########.", "..."],
+  "steps": ["h0|none|20,9;21,9;22,9;23,9", { "receive": 3 }, "h0|none|22,1;22,2;23,0;23,1"],
   "expect": {
     "board_bottom": ["..."],
-    "queue_preview": ["...", "..."],
+    "current": "O",
+    "queue_preview": ["T", "J", "Z", "L", "Z"],
     "hold": null,
     "combo": -1,
-    "b2b": false,
+    "b2b": true,
     "pending": [],
-    "lines_total": 0,
-    "attack_total": 0,
+    "pieces": 2,
+    "lines_total": 4,
+    "attack_total": 14,
+    "sent_total": 14,
     "topout": "none"
   }
 }
 ```
 
-- 시간 없는 모드에서 배치를 **정규화 키(RULES 14.2)** 열로 적어 순서대로 적용한다. 같은 칸이라도 spin이 다르면 공격·B2B가 달라지므로 칸만 적지 않는다. 그 키가 PlacementFinder 결과에 없으면 테스트 실패로 본다.
-- 위 예시의 `pending: []`는 배치가 10개 미만일 때의 값이다(`S-3`은 10번째 고정 뒤에 처음 보낸다).
-- `attack_total`은 상쇄 전 공격의 합이다. 1인용에서 남은 송신량은 버려지지만 여기에는 센다(RULES 7장 7단계).
-- 통합 사례는 손으로 만들기 어렵다. Java 구현으로 생성하고 Python으로 교차 확인한 뒤 `"source": ["java", "python"]`으로 표시한다.
+| 필드 | 뜻 |
+|---|---|
+| `seed` | 게임 시드 (RULES 5.2) |
+| `player` | 1 또는 2 (기본 1). 가비지 구멍 난수 스트림을 고른다 |
+| `mode` | 지금은 `"timeless"`(시간 없는 모드, RULES 12.1)만 지원 |
+| `scheduler` | `"none"`, `"S-3"`, `"S-mix"` (RULES 13장, 기본 `"none"`) |
+| `board_bottom` / `board_top` | 처음 보드 (4장 규칙). 없으면 빈 보드 |
+| `steps` | 차례로 적용할 단계. 문자열은 배치의 **정규화 키**(RULES 14.2), `{"receive": n}`은 상대 공격 n줄 받기(RULES 10.2) |
+| `expect` | 모든 단계 뒤의 상태. `current`는 지금 놓을 블록, `queue_preview`는 미리보기 5개, `pending`은 대기 가비지 덩어리, `pieces`는 패배 없이 고정한 블록 수, `attack_total`은 상쇄 전 공격의 합, `sent_total`은 상쇄 뒤 송신량의 합(1인용에서도 센다) |
+
+- 배치를 칸이 아니라 정규화 키로 적는다. 같은 칸이라도 spin이 다르면 공격·B2B가 달라지기 때문이다. 그 단계에서 둘 수 없는 키이면 테스트 실패다.
+- 마지막 단계 전에 게임이 끝나면 테스트 실패다. 패배로 끝나는 사례는 패배를 만드는 단계를 마지막에 둔다.
+- 블록 순서를 먼저 알아야 손으로 만들 수 있다. 시드 0은 `I S O T J Z L | Z S T J O L I | O L J Z T I S`(`rng/basic.json`)다.
+- 실행하는 쪽: Java `GameModel`. Python 학습 환경도 같은 사례를 통과해야 한다.
 
 ### 5.9 `model_io`
 
@@ -246,7 +261,7 @@ JSON 파일만 사례로 읽는다. `.onnx` 같은 다른 파일은 사례가 �
 
 ## 7. 현재 픽스처와 남은 사례
 
-규칙 버전 0.2(10 × 24) 기준 **11개 파일, 54개 사례**가 모두 통과한다(2026-09-29). 규칙 사례 47개는 core 엔진, `model_io` 사례 7개는 Java 인코더와 Java ONNX Runtime이 검사 대상이다.
+규칙 버전 0.2(10 × 24) 기준 **12개 파일, 58개 사례**가 모두 통과한다(2026-09-30). 규칙 사례 47개는 core 엔진, `game` 사례 4개는 `GameModel`, `model_io` 사례 7개는 Java 인코더와 Java ONNX Runtime이 검사 대상이다.
 
 규칙 사례 중 난수(`rng`)를 뺀 35개는 엔진 코드를 보지 않고 RULES.md만 읽은 독립 검증자 네 명이 기대값을 다시 계산해 **모두 일치**를 확인했다(2026-09-29). 그 뒤에 추가한 `O-rotation-always-fails`와 TSD 보드의 mini 키, `model_io` 사례는 이 독립 검증에 들어가지 않았다. 이때 나온 모호한 문장은 RULES 0.2에 반영했다.
 
@@ -260,4 +275,4 @@ JSON 파일만 사례로 읽는다. `.onnx` 같은 다른 파일은 사례가 �
 | `placement` | 빈 보드의 O·I·T, TSD 자리가 있는 보드(full·none·mini 키) | 홀드 포함 사례, 경로 길이 확인 |
 | `topout` | 블록 아웃(T, I), 락 아웃, 락 아웃 아님 | — |
 | `model_io` | 애프터스테이트 4종의 인코딩, 여러 개·한 개 실행(Python onnxruntime 값과 비교), 꼬리표 | Python 쪽 테스트(pytest)에서 같은 사례 실행, 배치에서 애프터스테이트 만들기 사례 |
-| `game` | — | 시드 + 배치 열 통합 사례 (GameModel 필요) |
+| `game` | 홀드(빈 경우·찬 경우)와 미리보기 진행, 테트리스 + 퍼펙트 클리어 뒤 받은 가비지 상승, 락 아웃, 고정 뒤 블록 아웃 | 스케줄러 `S-3`·`S-mix`(지금은 Java 단위 테스트만), 콤보가 이어지는 판, T-spin이 섞인 판 |

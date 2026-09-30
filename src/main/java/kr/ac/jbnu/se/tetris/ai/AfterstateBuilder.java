@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import kr.ac.jbnu.se.tetris.core.Attack;
+import kr.ac.jbnu.se.tetris.core.GameModel;
 import kr.ac.jbnu.se.tetris.core.Grid;
 import kr.ac.jbnu.se.tetris.core.Locking;
 import kr.ac.jbnu.se.tetris.core.PieceType;
@@ -46,6 +47,11 @@ public final class AfterstateBuilder {
 	}
 
 	private AfterstateBuilder() {
+	}
+
+	/** 진행 중인 게임의 지금 상태를 결정 시점 정보로 옮긴다. */
+	public static Context contextOf(GameModel g) {
+		return new Context(g.current(), g.hold(), g.preview(), g.combo(), g.b2b(), g.pendingLines());
 	}
 
 	/** @return 애프터스테이트, 락 아웃이면 null */

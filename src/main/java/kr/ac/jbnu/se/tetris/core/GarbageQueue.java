@@ -38,6 +38,14 @@ public final class GarbageQueue {
 		this.holeRng = holeRng;
 	}
 
+	/** 대기열, 구멍 난수, 직전 구멍 열까지 그대로 옮긴 독립된 복사본. */
+	public GarbageQueue copy() {
+		GarbageQueue q = new GarbageQueue(holeRng.copy());
+		q.chunks.addAll(chunks);
+		q.prevHole = prevHole;
+		return q;
+	}
+
 	/** 구멍 열을 이미 아는 덩어리를 붙인다. 픽스처와 상태 복원용. */
 	public void addChunk(int lines, int hole) {
 		chunks.add(new Chunk(lines, hole));

@@ -16,6 +16,16 @@ public final class SevenBag {
 		this.rng = SplitMix64.stream(gameSeed, SplitMix64.STREAM_BAG);
 	}
 
+	private SevenBag(SevenBag other) {
+		this.rng = other.rng.copy();
+		this.queue.addAll(other.queue);
+	}
+
+	/** 같은 위치에서 이어지는 독립된 복사본. 앞으로 나올 블록 순서가 원본과 같다. */
+	public SevenBag copy() {
+		return new SevenBag(this);
+	}
+
 	public PieceType next() {
 		ensure(1);
 		return queue.poll();
