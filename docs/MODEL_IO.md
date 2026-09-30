@@ -1,6 +1,6 @@
 # 학습 모델 입력·출력 형식 (MODEL_IO)
 
-> 형식 버전 `1` | 규칙 버전 `0.2` 기준 | 상태: **초안** | 관련: [RULES.md](RULES.md), [PLAN.md](PLAN.md) 9.1
+> 형식 버전 `1` | 규칙 버전 `0.3` 기준 | 상태: **초안** | 관련: [RULES.md](RULES.md), [PLAN.md](PLAN.md) 9장
 
 Python에서 학습한 모델을 **ONNX 파일**로 내보내고, Java 게임이 **ONNX Runtime**으로 불러 실행한다. 이 문서는 두 언어가 똑같이 지켜야 하는 약속이다. 모델에 넣는 숫자를 만드는 방법이 조금이라도 다르면 오류 없이 엉터리 점수가 나오므로, 형식을 바꿀 때는 **이 문서 → `fixtures/model_io/` → Python·Java 코드** 순서로 고친다.
 
@@ -78,8 +78,8 @@ ONNX 파일의 `metadata_props`에 다음 키를 넣는다. Java는 모델을 �
 | 키 | 필수 | 예 | 뜻 |
 |---|---|---|---|
 | `tetris.model_io` | 필수 | `1` | 이 문서의 형식 버전. Java가 아는 버전과 같아야 한다 |
-| `tetris.rules` | 필수 | `0.2` | 학습에 쓴 규칙 버전(RULES.md). Java의 규칙 버전과 같아야 한다 |
-| `tetris.persona` | 선택 | `attacker` | `neutral`, `attacker`, `defender`, `tspin` 중 하나. 없으면 `neutral`로 본다. Java는 이 값을 이름 표시에만 쓰고 검사하지는 않는다 |
+| `tetris.rules` | 필수 | `0.3` | 학습에 쓴 규칙 버전(RULES.md). Java의 규칙 버전과 같아야 한다. 규칙이 바뀌면 모델을 다시 학습해야 한다 |
+| `tetris.persona` | 선택 | `attacker` | 페르소나 이름(8장). 없으면 `neutral`로 본다. Java는 이 값을 이름 표시와 파일 선택에만 쓰고 검사하지는 않는다 |
 | `tetris.stage` | 선택 | `step-120000` | 학습 단계. 난이도별 체크포인트를 구분할 때 쓴다 |
 | `tetris.description` | 선택 | 자유 문장 | 사람이 읽는 설명 |
 
@@ -107,3 +107,15 @@ ONNX Runtime 1.30 Java jar에는 **Windows x64, Linux x64·arm64, macOS Apple Si
 Java가 **거부해야 하는** 모델도 함께 있다(`OnnxScorerTest`): 규칙 버전이 틀린 `linear_v1_wrong_rules.onnx`, 형식 버전이 틀린 `linear_v1_wrong_model_io.onnx`, 출력이 `[N]`인 `linear_v1_flat_output.onnx`.
 
 시험용 모델과 사례 파일은 [python/tools/make_test_model.py](../python/tools/make_test_model.py)로 다시 만들 수 있다. 같은 버전의 패키지로 만들면 바이트 단위로 같은 파일이 나온다.
+
+## 8. 페르소나 모델 (PLAN 9.3)
+
+학습할 때는 **신경망 하나를 여러 AI가 공유**하고, AI마다 작은 **페르소나 임베딩**(학습되는 벡터)을 따로 둔다. 임베딩은 신경망 안쪽 입력으로 들어가며, AI마다 보상 비율(공격·안전·T-spin 등)이 다르다.
+
+- **내보낼 때는 페르소나마다 임베딩을 상수로 고정한 ONNX 파일을 따로 만든다.** 그래서 입력은 이 문서의 형식 1(`board`, `features`) 그대로이고, Java는 페르소나에 맞는 파일을 고르기만 하면 된다.
+- 파일 이름: `value_<페르소나>_<단계>.onnx` (예: `value_attacker_step-120000.onnx`). 꼬리표 `tetris.persona`, `tetris.stage`에 같은 값을 넣는다.
+- 임베딩 값 자체는 클러스터링 분석(PLAN 8장)에 쓰며 Java에는 필요 없다. 학습 쪽 기록에 남긴다.
+
+## 9. 승률 예측망 (예정, PLAN 9.5)
+
+과제 기능 2번의 실시간 예상 승률은 **별도의 딥러닝 모델**(두 플레이어의 상태 → 승리 확률)로 만든다. 입력에 두 보드가 들어가므로 이 문서의 형식 1과 다른 **형식 `winprob-1`** 을 새로 정의한다. 정의는 대전 기록 형식을 정할 때 이 문서에 추가한다.
