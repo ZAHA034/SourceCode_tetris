@@ -222,6 +222,8 @@ gradlew build
 | `gradlew test -PfixturesDir=<경로>` | 다른 폴더의 픽스처로 테스트 (픽스처를 고치기 전에 시험할 때) |
 | `gradlew bench --args="5000 1"` | 자리 찾기 속도 측정과 경로 검증 (블록 수, 시드) |
 
+> **저장소를 OneDrive 아래(바탕 화면 등)에 두어도 된다.** OneDrive는 폴더마다 읽기 전용 속성을 붙이는데, Windows에서는 읽기 전용 폴더를 지울 수 없어 Gradle이 `Unable to delete directory`로 멈춘다. `build.gradle.kts`가 빌드를 시작할 때 `build/`와 `.gradle/` 아래 폴더의 이 속성을 먼저 풀어 준다.
+
 **IDE**
 
 - **IntelliJ IDEA:** `File > Open`으로 저장소 폴더(또는 `build.gradle.kts`)를 열면 Gradle 프로젝트로 인식한다. 프로젝트 JDK는 21로 맞춘다. `.idea/`, `*.iml`은 저장소에 올리지 않는다.

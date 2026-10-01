@@ -1,3 +1,4 @@
+import java.nio.file.Files
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 
 plugins {
@@ -8,6 +9,17 @@ java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(21)
     }
+}
+
+// 저장소가 OneDrive 아래 있으면 OneDrive 가 폴더마다 읽기 전용 속성을 붙이고(파일은 그대로),
+// Windows 는 읽기 전용 폴더를 지우지 못하게 해서 Gradle 이 "Unable to delete directory" 로 멈춘다.
+// 그래서 빌드를 시작할 때 build/ 와 .gradle/ 아래 폴더의 읽기 전용 속성을 먼저 푼다.
+// 한 번 푼 폴더에 OneDrive 가 다시 붙이지는 않는다(2026-10-01 확인). Windows 가 아니면 아무것도 하지 않는다.
+if (System.getProperty("os.name").startsWith("Windows")) {
+    listOf(layout.buildDirectory.get().asFile, file(".gradle"))
+        .filter { it.isDirectory }
+        .flatMap { root -> root.walkTopDown().filter { it.isDirectory }.toList() }
+        .forEach { dir -> runCatching { Files.setAttribute(dir.toPath(), "dos:readonly", false) } }
 }
 
 repositories {
