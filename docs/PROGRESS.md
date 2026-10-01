@@ -140,7 +140,7 @@
 | 모델은 **점수만** 매긴다 | 후보는 Java가 만든 실제 배치뿐이라 모델이 규칙을 몰라도 되고 엉뚱한 배치를 고를 수 없다 |
 | 입력은 정수 → 실수 변환만 | 정규화를 모델 안에서 하면 Java와 Python의 입력이 비트 단위로 같다 |
 | O 회전은 항상 실패 | 독립 감사에서 "성공도 실패도 아닌" 모호함이 지적됨. 가장 단순한 쪽으로 정리 |
-| 저장소 위치 `C:\Users\mycoms\dev\SourceCode_tetris` | OneDrive 동기화가 git·Gradle 파일을 잠그는 문제를 피하려고 OneDrive 밖에 둠 |
+| 저장소 위치 `C:\Users\mycoms\dev\SourceCode_tetris` | OneDrive 동기화가 git·Gradle 파일을 잠그는 문제를 피하려고 OneDrive 밖에 둠. 2026-10-01 현재는 다시 OneDrive 아래에 있고, 이 문제가 실제로 다시 생겼다(8장) |
 | 웹 업로드 하위 폴더 제거 | `tetris2026-master/`를 최상위로 올리고 `git mv`로 히스토리 유지 |
 | JUnit 6, Jackson 2.22 | JUnit 6는 JUnit 5와 같은 API의 최신판. Jackson은 자료가 많은 2.x |
 | 시험용 모델은 PyTorch 없이 | onnx 라이브러리로 가중치를 직접 정한 선형 모델을 만들어 설치를 가볍게 유지 |
@@ -171,8 +171,9 @@
 
 | 항목 | 내용 |
 |---|---|
-| 저장소 | `C:\Users\mycoms\dev\SourceCode_tetris` (main, GitHub와 동기화됨) |
-| 옛 작업 폴더 | `C:\Users\mycoms\OneDrive\Desktop\tetris2026-master` — 분기점 1 당시(22행) 백업. 더 이상 고치지 않는다 |
+| 저장소 | `C:\Users\mycoms\OneDrive\Desktop\SourceCode_tetris` (main, GitHub `ZAHA034/SourceCode_tetris`와 동기화). 5.2의 `dev` 폴더는 2026-10-01 기준 없다. **이 위치에서는 `gradlew build`가 실패한다**(10-01 확인): OneDrive가 `build\` 아래 폴더에 읽기 전용 속성을 붙여 Gradle이 지우지 못한다. 해결 방법은 미정 |
+| 옛 작업 폴더 | `C:\Users\mycoms\OneDrive\Desktop\tetris2026-master` — 분기점 1 당시(22행) 백업. 2026-10-01에 비우고 내용은 `share/archive/`에 zip으로 보관 |
+| `share/` (저장소 안, git 제외) | 이 PC 전용 폴더. README의 PDF·docx(`share/tools/make_readme_docs.py`로 생성), 옛 작업 폴더 zip. `.gitignore`가 아니라 `.git/info/exclude`로 제외한다 |
 | 설치한 도구 | JDK 21 (Temurin), Git 2.55, Python 3.11.9 (모두 winget). 자세한 목록은 README.md |
 | Python 가상환경 | `python/.venv` (저장소에 올리지 않음) |
 
