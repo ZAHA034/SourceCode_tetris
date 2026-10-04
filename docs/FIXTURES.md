@@ -23,6 +23,8 @@ fixtures/
   topout/      블록 아웃, 락 아웃 (가비지 아웃은 garbage/)
   model_io/    학습 모델 입력 인코딩과 ONNX 실행 (docs/MODEL_IO.md). 시험용 .onnx 파일도 여기 있다
   game/        시드 + 조작 열 → 최종 상태 (통합)
+  match/       2인 대전 기록 match-1 과 턴마다의 모델 입력 (docs/TRAINING.md 7장)
+  winprob/     승률 예측망 입력 winprob-1 인코딩과 ONNX 실행 (docs/MODEL_IO.md 9장). 시험용 .onnx 파일도 여기 있다
 ```
 
 JSON 파일만 사례로 읽는다. `.onnx` 같은 다른 파일은 사례가 가리키는 자료다.
@@ -227,41 +229,104 @@ JSON 파일만 사례로 읽는다. `.onnx` 같은 다른 파일은 사례가 �
 
 ### 5.9 `model_io`
 
-[MODEL_IO.md](MODEL_IO.md) 형식 1의 인코딩과 모델 실행을 검사한다. 파일 머리에 모델 파일 이름 `"model"`(이 JSON과 같은 폴더 기준)이 있다.
+[MODEL_IO.md](MODEL_IO.md) 형식 2의 인코딩과 모델 실행을 검사한다. 파일 머리에 모델 파일 이름 `"model"`(이 JSON과 같은 폴더 기준)이 있다.
 
 ```json
 {
   "rules_version": "0.3",
   "type": "model_io",
   "source": ["python"],
-  "model": "linear_v1.onnx",
+  "model": "linear_v2.onnx",
   "cases": [
     { "id": "...", "kind": "encode", "afterstate": { ... },
       "expect": { "board_filled": 12, "features": [0, 0, 1, "... 48개"] } },
-    { "id": "...", "kind": "run", "afterstates": [ { ... }, { ... } ],
+    { "id": "...", "kind": "encode_opponent", "opponent": { ... },
+      "expect": { "board_filled": 25, "features": [6, 4, 1, "... 10개"] } },
+    { "id": "...", "kind": "run", "afterstates": [ { ... }, { ... } ], "opponent": { ... },
       "expect": { "values": [-0.05, -0.19], "tolerance": 1e-5 } },
-    { "id": "...", "kind": "metadata", "expect": { "tetris.model_io": "1", "tetris.rules": "0.3" } }
+    { "id": "...", "kind": "metadata", "expect": { "tetris.model_io": "2", "tetris.rules": "0.3" } }
   ]
 }
 ```
 
-- `afterstate` 객체: `board_bottom` / `board_top`(4장 규칙), `queue`(블록 문자 0~5개), `hold`(문자 또는 `null`), `combo`(기본 −1), `b2b`(기본 false), `lines`, `attack`, `pending`(기본 0). 뜻은 MODEL_IO.md 2장.
+- `afterstate` 객체: `board_bottom` / `board_top`(4장 규칙), `queue`(블록 문자 0~5개), `hold`(문자 또는 `null`), `combo`(기본 −1), `b2b`(기본 false), `lines`, `attack`, `pending`(기본 0). 뜻은 MODEL_IO.md 2.1.
+- `opponent` 객체: `board_bottom` / `board_top`, `pending`(기본 0), `combo`(기본 −1), `b2b`(기본 false), `hold`(문자 또는 `null`). 뜻은 MODEL_IO.md 2.2.
 - `encode`: `features`는 48개 값이 **정확히** 같아야 한다. board 텐서는 보드의 채워짐 여부를 행 우선(0행이 맨 위)으로 편 것과 같아야 하고, `board_filled`는 1의 개수다.
-- `run`: 기대값은 **Python onnxruntime이 계산한 값**이다. 실행하는 쪽의 결과가 `tolerance` 안에 들어야 한다.
+- `encode_opponent`: `features`는 `opp_features` 10개 값이 정확히 같아야 하고, `opp_board` 텐서와 `board_filled`는 `encode`와 같은 방법으로 비교한다.
+- `run`: 기대값은 **Python onnxruntime이 계산한 값**이다. 실행하는 쪽의 결과가 `tolerance` 안에 들어야 한다. `opponent`가 없으면 상대가 없는 것(상대 입력이 모두 0)이다.
 - `metadata`: 모델 꼬리표(MODEL_IO.md 5장)가 적힌 값과 같아야 한다.
-- 이 폴더의 파일은 [python/tools/make_test_model.py](../python/tools/make_test_model.py)로 만든다. 손으로 고치지 않는다.
+- 파일은 두 개다. `linear_v2.json`(시험용 선형 모델, 입력 형식 확인)은 [python/tools/make_test_model.py](../python/tools/make_test_model.py), `value_tiny.json`(학습 루프와 같은 구조의 작은 가치망, Java ONNX Runtime이 실제 모델의 연산을 Python과 같은 값으로 실행하는지 확인)은 [python/tools/make_value_fixture.py](../python/tools/make_value_fixture.py)로 만든다. 손으로 고치지 않는다. `value_tiny.onnx`는 PyTorch 버전이 다르면 바이트가 달라질 수 있다.
+
+### 5.10 `match`
+
+2인 대전 기록 `match-1`([TRAINING.md](TRAINING.md) 7장)을 Java와 Python이 같은 값으로 읽는지 확인한다.
+
+```json
+{
+  "id": "baseline-cap",
+  "description": "...",
+  "match": { "format": "match-1", "seed": 7, "steps": [ ... ], "...": "..." },
+  "expect": {
+    "inputs": [
+      { "p1": { "board": ["..."], "features": [ ... 48개 ], "opp_board": ["..."], "opp_features": [ ... 10개 ] },
+        "p2": { ... } }
+    ]
+  }
+}
+```
+
+- `match`: 기록 한 판 그대로다.
+- `expect.inputs[t]`: 턴 `t`에 각 플레이어가 고른 배치의 모델 입력(MODEL_IO.md 형식 2). 보드 두 개는 4장 보드 표기(24개 문자열, `#` 채움)로, 특징은 정수 배열로 적는다. 모든 배치가 락 아웃이던 턴은 `null`이다.
+- **Java:** 기록의 시드와 배치 키만으로 대전을 다시 두어 기록의 모든 값과 판 결과가 엔진과 같은지 확인하고([MatchReplay](../src/test/java/kr/ac/jbnu/se/tetris/train/MatchReplay.java)), 기록 값만으로 블록 동기 모드의 순서(RULES 12.2)도 확인한다. 그다음 자기 인코더의 값이 `inputs`와 같은지 본다.
+- **Python:** 기록을 읽어(`tetris_ai.records`) 만든 모델 입력이 `inputs`와 같은지 본다. 기대값은 Java 인코더가 만든 것이므로 두 구현의 교차 확인이다.
+- 이 폴더의 파일은 `gradlew matchFixture`(Java 대전 러너, `MatchFixtureTool`)로 만든다. 손으로 고치지 않는다.
+
+### 5.11 `winprob`
+
+승률 예측망 형식 `winprob-1`([MODEL_IO.md](MODEL_IO.md) 9장)의 인코딩과 모델 실행을 검사한다. 파일 머리에 모델 파일 이름 `"model"`(이 JSON과 같은 폴더 기준)이 있다.
+
+```json
+{
+  "rules_version": "0.3",
+  "type": "winprob",
+  "source": ["python"],
+  "model": "winprob_linear.onnx",
+  "cases": [
+    { "id": "...", "kind": "encode",
+      "state": { "board_bottom": ["..."], "current": "T", "queue": ["I", "O", "S", "L", "Z"], "hold": null, "combo": -1, "b2b": false, "pending": 0 },
+      "expect": { "board_filled": 12, "features": [0, 0, 0, 0, 0, 1, 0, "... 52개"] } },
+    { "id": "...", "kind": "encode_record",
+      "state": { "rows": [0, "...", 1023], "current": "O", "queue": "JTLIO", "hold": "S", "combo": -1, "b2b": false, "pending": 1 },
+      "expect": { "board_bottom": ["#.........", "...", ".#######.."], "board_filled": 28, "features": [ "... 52개" ] } },
+    { "id": "...", "kind": "run", "pairs": [ { "p1": { "...": "..." }, "p2": { "...": "..." } } ],
+      "expect": { "values": [0.5, 0.450166], "tolerance": 1e-5 } },
+    { "id": "...", "kind": "metadata", "expect": { "tetris.model_io": "winprob-1", "tetris.rules": "0.3" } }
+  ]
+}
+```
+
+- 상태 객체(`encode`, `run`): `board_bottom` / `board_top`(4장 규칙), `current`(블록 문자, 필수), `queue`(블록 문자 0~5개의 **배열**, 문자열이면 픽스처 오류), `hold`(문자 또는 `null`), `combo`(기본 −1), `b2b`(기본 false), `pending`(기본 0). 뜻은 MODEL_IO.md 9.2.
+- `encode`: `features`는 52개 값이 **정확히** 같아야 한다. 보드 텐서는 보드의 채워짐 여부를 행 우선(0행이 맨 위)으로 편 것과 같아야 하고, `board_filled`는 1의 개수다.
+- `encode_record`: `state`는 기록 `match-1`의 `state` 객체 그대로다(TRAINING.md 7.3: `rows`는 정수 24개, `queue`는 문자열, 모든 필드가 있다). `expect`에는 `rows`를 푼 보드를 4장 표기(`board_bottom` / `board_top`)로 **반드시** 적고, 보드 텐서가 이 보드와 같아야 한다. 그래야 `rows`를 푸는 방법(비트 `c`가 `c`열, 0행이 맨 위)이 언어마다 같은지 드러난다. 특징은 `encode`와 같이 비교한다. Python 학습 자료가 기록에서 입력을 만드는 경로를 Java와 맞춰 본다. 사례의 상태는 Java 대전 러너가 쓴 `fixtures/match/basic.json`에서 가져왔다.
+- `run`: `pairs`의 쌍마다 `p1_win` 하나. 기대값은 **Python onnxruntime이 계산한 값**이고, 실행하는 쪽의 결과가 `tolerance` 안에 들어야 한다.
+- `metadata`: 모델 꼬리표가 적힌 값과 같아야 한다.
+- 파일은 두 개다. `winprob_linear.json`(가중치를 식으로 정한 선형 모델 `σ(w · (P1 입력 − P2 입력))`, 인코딩 사례와 손으로 확인할 수 있는 실행 사례: 같은 두 상태는 0.5, P1의 대기 가비지 4줄만 다르면 `σ(−0.05 · 4) = 0.450166`)와 `winprob_tiny.json`(학습에 쓰는 구조를 아주 작게 만든 모델, 실행 사례). 둘 다 [python/tools/make_winprob_fixture.py](../python/tools/make_winprob_fixture.py)로 만들며 손으로 고치지 않는다. `winprob_tiny.onnx`는 PyTorch 버전이 다르면 바이트가 달라질 수 있다.
+- **Java:** `FixtureTest`가 상태 객체를 `ai.PlayerState`로 읽어 `ai.WinRate`로 인코딩·실행한다. 기록을 다시 두며 `PlayerState.of(GameModel)`과 기록의 `state`가 같은 입력을 만드는지는 `WinRateTest`가 따로 확인한다(MODEL_IO.md 9.7).
+- **Python:** [python/tests/test_winprob.py](../python/tests/test_winprob.py)가 `tetris_ai.winprob`의 인코더와 onnxruntime으로 같은 사례를 돌린다.
 
 ## 6. 테스트 러너 요구 사항
 
 - `fixtures/` 아래 모든 `*.json`을 찾아 `type`별 검사기로 넘긴다. 모르는 `type`은 실패 처리한다(조용히 건너뛰지 않는다).
 - 실패 메시지에는 파일 경로, `id`, 기대값, 실제값을 모두 출력한다.
 - **Java:** [src/test/java/…/fixture/FixtureTest.java](../src/test/java/kr/ac/jbnu/se/tetris/fixture/FixtureTest.java). JUnit `@TestFactory`로 파일마다 묶음 하나, 사례마다 테스트 하나를 만들고, 파일 머리(3장: 규칙 버전, type, 배열인 source, 고유한 id)도 따로 검사한다. JSON은 Jackson으로 읽는다. `gradlew fixtures`(픽스처만) 또는 `gradlew test`/`gradlew build`로 실행한다. 다른 폴더의 픽스처는 `-PfixturesDir=<경로>`로 돌린다.
-- **Python:** `tests/test_fixtures.py` (`pytest.mark.parametrize`로 사례마다 테스트 생성). 아직 없음.
+- **Python:** [python/tests/test_fixtures.py](../python/tests/test_fixtures.py) (표준 `unittest`, 사례마다 `subTest`). 지금은 `model_io`와 `match`만 실행하고, `winprob`은 [python/tests/test_winprob.py](../python/tests/test_winprob.py)가 실행한다. 규칙 사례는 Python 규칙 구현이 없어 실행하지 않는다. `python -m unittest discover -s python/tests`로 돌린다.
 - 아직 러너가 지원하지 않는 필드: `placement`의 `hold_allowed: true`, `garbage` `receive`에서 `null`이 **아닌** `prev_hole`(이 두 가지는 실패로 처리된다), 보드 비교의 `"compare": "exact"`와 `placement`의 `path_length`(무시된다).
 
 ## 7. 현재 픽스처와 남은 사례
 
-규칙 버전 0.3 기준 **12개 파일, 60개 사례**가 모두 통과한다(2026-09-30). 규칙 사례 49개는 core 엔진, `game` 사례 4개는 `GameModel`, `model_io` 사례 7개는 Java 인코더와 Java ONNX Runtime이 검사 대상이다.
+규칙 버전 0.3 기준 **16개 파일, 87개 사례**가 모두 통과한다(2026-10-02). 아래는 10-01 당시의 69개 사례 설명이다. 규칙 사례 49개는 core 엔진, `game` 사례 4개는 `GameModel`, `model_io` 사례 14개(형식 2)는 Java·Python 인코더와 두 쪽의 ONNX Runtime, `match` 사례 2개는 Java 재생과 Java·Python 인코더가 검사 대상이다.
+
+2026-10-02에 승률 예측망 픽스처 `winprob` **2개 파일, 18개 사례**(인코딩 10, 실행 6, 꼬리표 2)를 더했고 모두 통과한다. Java·Python 인코더와 두 쪽의 ONNX Runtime이 검사 대상이다. 손 계산으로 확인한 것은 선형 모델의 실행 사례 3개(0.5, σ(−0.2), σ(−0.03))와 인코딩 사례의 원-핫 위치이고, 나머지 기대값은 Python으로 만들어 Java로 교차 확인했다.
 
 규칙 사례 중 난수(`rng`)를 뺀 35개는(규칙 0.2 당시) 엔진 코드를 보지 않고 RULES.md만 읽은 독립 검증자 네 명이 기대값을 다시 계산해 **모두 일치**를 확인했다(2026-09-29). 그 뒤에 추가한 `O-rotation-always-fails`와 TSD 보드의 mini 키, `model_io` 사례는 이 독립 검증에 들어가지 않았다. 이때 나온 모호한 문장은 RULES 0.2에 반영했다. 0.3에서 공격표를 바꾸며 `attack` 사례의 기대값 7개를 손으로 다시 계산했고 사례 2개(`single-first`, `triple-breaks-b2b`)를 더했다.
 
@@ -274,5 +339,7 @@ JSON 파일만 사례로 읽는다. `.onnx` 같은 다른 파일은 사례가 �
 | `garbage` | 부분 상쇄, 전부 상쇄 후 송신, 8줄 상한과 잘린 덩어리, 삽입 순서, 가비지 아웃, 숨김 영역으로 밀려 올라가도 패배가 아닌 경우, 받기 | `prev_hole` 이어받기 |
 | `placement` | 빈 보드의 O·I·T, TSD 자리가 있는 보드(full·none·mini 키) | 홀드 포함 사례, 경로 길이 확인 |
 | `topout` | 블록 아웃(T, I), 락 아웃, 락 아웃 아님 | — |
-| `model_io` | 애프터스테이트 4종의 인코딩, 여러 개·한 개 실행(Python onnxruntime 값과 비교), 꼬리표 | Python 쪽 테스트(pytest)에서 같은 사례 실행, 배치에서 애프터스테이트 만들기 사례 |
+| `model_io` | 형식 2: 애프터스테이트 4종과 상대 상태 2종의 인코딩, 상대가 있는·없는 실행(Python onnxruntime 값과 비교), 꼬리표, 작은 가치망 실행 | 배치에서 애프터스테이트 만들기 사례 |
+| `match` | 기준 AI 끼리 턴 상한 무승부, 거의 무작위로 두어 블록 아웃으로 지는 판 | 락 아웃으로 지는 판, 가비지 아웃으로 지는 판 |
+| `winprob` | 상태 6종과 기록 `state` 4종의 인코딩, 선형 모델(손 계산 3개, 자리를 바꾼 쌍), 학습 구조의 작은 모델 실행, 꼬리표, 거부할 모델 3개(`WinRateTest`) | 학습한 모델의 실행 사례(게임 쪽 회귀 시험용) |
 | `game` | 홀드(빈 경우·찬 경우)와 미리보기 진행, 테트리스 + 퍼펙트 클리어 뒤 받은 가비지 상승, 락 아웃, 고정 뒤 블록 아웃 | 스케줄러 `S-3`·`S-mix`(지금은 Java 단위 테스트만), 콤보가 이어지는 판, T-spin이 섞인 판 |
