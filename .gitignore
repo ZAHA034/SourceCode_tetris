@@ -1,3 +1,6 @@
+### 학습 실행 결과 (docs/TRAINING.md 7장) ###
+runs/
+
 ### Python ###
 python/.venv/
 __pycache__/

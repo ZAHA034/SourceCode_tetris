@@ -39,11 +39,14 @@ public final class OnnxScorer implements PlacementScorer {
 
 	private static final String INPUT_BOARD = "board";
 	private static final String INPUT_FEATURES = "features";
+	private static final String INPUT_OPP_BOARD = "opp_board";
+	private static final String INPUT_OPP_FEATURES = "opp_features";
 	private static final String OUTPUT_VALUE = "value";
 
 	/** 첫 번째 축은 후보 수이며 크기가 정해져 있지 않아야 한다(-1). */
 	private static final long[] BOARD_SHAPE = { -1, Grid.HEIGHT, Grid.WIDTH };
 	private static final long[] FEATURES_SHAPE = { -1, FeatureEncoder.FEATURES };
+	private static final long[] OPP_FEATURES_SHAPE = { -1, FeatureEncoder.OPP_FEATURES };
 	private static final long[] VALUE_SHAPE = { -1, 1 };
 
 	private final OrtEnvironment env;
@@ -70,11 +73,23 @@ public final class OnnxScorer implements PlacementScorer {
 	}
 
 	/**
+	 * ONNX Runtime 이 정한 수의 연산 스레드로 불러온다. 게임처럼 한 번에 한 판만 둘 때 쓴다.
+	 *
 	 * @throws OrtException             파일을 읽을 수 없거나 ONNX 모델이 아닐 때
 	 * @throws IllegalArgumentException 꼬리표가 없거나 버전이 맞지 않을 때, 입력·출력이 MODEL_IO.md 와 다를 때
 	 * @throws IllegalStateException    이 플랫폼에서 ONNX Runtime 을 쓸 수 없을 때
 	 */
 	public static OnnxScorer load(Path model) throws OrtException {
+		return load(model, 0);
+	}
+
+	/**
+	 * @param intraOpThreads 한 번의 실행에 쓸 연산 스레드 수. 0 이면 ONNX Runtime 기본값. 여러 판을 스레드마다 나눠
+	 *                       돌릴 때는 1 로 둬야 코어를 서로 빼앗지 않는다(TRAINING.md 6장). 같은 객체를 여러 스레드가
+	 *                       함께 써도 된다
+	 * @see #load(Path)
+	 */
+	public static OnnxScorer load(Path model, int intraOpThreads) throws OrtException {
 		OrtEnvironment env;
 		try {
 			env = OrtEnvironment.getEnvironment();
@@ -83,18 +98,23 @@ public final class OnnxScorer implements PlacementScorer {
 		}
 		OrtSession session;
 		try (OrtSession.SessionOptions options = new OrtSession.SessionOptions()) {
+			if (intraOpThreads > 0) {
+				options.setIntraOpNumThreads(intraOpThreads);
+			}
 			session = env.createSession(model.toString(), options);
 		}
 		try {
 			Map<String, String> meta = Collections.unmodifiableMap(new HashMap<>(session.getMetadata().getCustomMetadata()));
 			require(meta, KEY_MODEL_IO, FeatureEncoder.MODEL_IO_VERSION);
 			require(meta, KEY_RULES, Rules.VERSION);
-			if (session.getNumInputs() != 2 || session.getNumOutputs() < 1) {
-				throw new IllegalArgumentException("입력은 board, features 두 개여야 함: 입력 " + session.getInputNames()
-						+ ", 출력 " + session.getOutputNames());
+			if (session.getNumInputs() != 4 || session.getNumOutputs() < 1) {
+				throw new IllegalArgumentException("입력은 board, features, opp_board, opp_features 네 개여야 함: 입력 "
+						+ session.getInputNames() + ", 출력 " + session.getOutputNames());
 			}
 			requireFloatTensor(session.getInputInfo(), INPUT_BOARD, BOARD_SHAPE);
 			requireFloatTensor(session.getInputInfo(), INPUT_FEATURES, FEATURES_SHAPE);
+			requireFloatTensor(session.getInputInfo(), INPUT_OPP_BOARD, BOARD_SHAPE);
+			requireFloatTensor(session.getInputInfo(), INPUT_OPP_FEATURES, OPP_FEATURES_SHAPE);
 			requireFloatTensor(session.getOutputInfo(), OUTPUT_VALUE, VALUE_SHAPE);
 			String persona = meta.getOrDefault(KEY_PERSONA, DEFAULT_PERSONA);
 			String stage = meta.getOrDefault(KEY_STAGE, "?");
@@ -135,7 +155,7 @@ public final class OnnxScorer implements PlacementScorer {
 	}
 
 	@Override
-	public double[] score(List<Afterstate> candidates) {
+	public double[] score(List<Afterstate> candidates, Opponent opponent) {
 		int n = candidates.size();
 		if (n == 0) {
 			return new double[0];
@@ -145,10 +165,16 @@ public final class OnnxScorer implements PlacementScorer {
 		}
 		long[] boardShape = { n, Grid.HEIGHT, Grid.WIDTH };
 		long[] featureShape = { n, FeatureEncoder.FEATURES };
+		long[] oppFeatureShape = { n, FeatureEncoder.OPP_FEATURES };
 		try (OnnxTensor board = OnnxTensor.createTensor(env, FloatBuffer.wrap(FeatureEncoder.boards(candidates)), boardShape);
 				OnnxTensor features = OnnxTensor.createTensor(env, FloatBuffer.wrap(FeatureEncoder.features(candidates)),
 						featureShape);
-				OrtSession.Result result = session.run(Map.of(INPUT_BOARD, board, INPUT_FEATURES, features))) {
+				OnnxTensor oppBoard = OnnxTensor.createTensor(env,
+						FloatBuffer.wrap(FeatureEncoder.opponentBoards(opponent, n)), boardShape);
+				OnnxTensor oppFeatures = OnnxTensor.createTensor(env,
+						FloatBuffer.wrap(FeatureEncoder.opponentFeatures(opponent, n)), oppFeatureShape);
+				OrtSession.Result result = session.run(Map.of(INPUT_BOARD, board, INPUT_FEATURES, features,
+						INPUT_OPP_BOARD, oppBoard, INPUT_OPP_FEATURES, oppFeatures))) {
 			Object raw = result.get(OUTPUT_VALUE).orElseThrow(() -> new IllegalStateException("출력 value 가 없음")).getValue();
 			if (!(raw instanceof float[][]) || ((float[][]) raw).length != n) {
 				throw new IllegalStateException("출력 value 의 모양이 [" + n + ", 1] 이 아님");

@@ -1,11 +1,11 @@
 {
   "rules_version": "0.3",
   "type": "model_io",
-  "description": "MODEL_IO.md 형식 1 의 인코딩과 시험용 선형 모델 실행 (python/tools/make_test_model.py 로 생성)",
+  "description": "MODEL_IO.md 형식 2 의 인코딩(애프터스테이트, 상대 상태)과 시험용 선형 모델 실행 (python/tools/make_test_model.py 로 생성)",
   "source": [
     "python"
   ],
-  "model": "linear_v1.onnx",
+  "model": "linear_v2.onnx",
   "cases": [
     {
       "id": "encode-empty",
@@ -307,7 +307,74 @@
       }
     },
     {
-      "id": "run-batch",
+      "id": "encode-opponent-danger",
+      "kind": "encode_opponent",
+      "opponent": {
+        "board_top": [
+          "..........",
+          "..........",
+          "..........",
+          "..........",
+          "...##....."
+        ],
+        "board_bottom": [
+          "#.#.......",
+          "##.#......",
+          "###.#.....",
+          "####.#....",
+          "G########."
+        ],
+        "pending": 6,
+        "combo": 3,
+        "b2b": true,
+        "hold": "T"
+      },
+      "expect": {
+        "board_filled": 25,
+        "features": [
+          6,
+          4,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "id": "encode-opponent-calm",
+      "kind": "encode_opponent",
+      "opponent": {
+        "board_bottom": [
+          "......####"
+        ],
+        "pending": 0,
+        "combo": -1,
+        "b2b": false,
+        "hold": null
+      },
+      "expect": {
+        "board_filled": 4,
+        "features": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "id": "run-batch-danger",
       "kind": "run",
       "afterstates": [
         {
@@ -382,18 +449,84 @@
           "pending": 1
         }
       ],
+      "opponent": {
+        "board_top": [
+          "..........",
+          "..........",
+          "..........",
+          "..........",
+          "...##....."
+        ],
+        "board_bottom": [
+          "#.#.......",
+          "##.#......",
+          "###.#.....",
+          "####.#....",
+          "G########."
+        ],
+        "pending": 6,
+        "combo": 3,
+        "b2b": true,
+        "hold": "T"
+      },
       "expect": {
         "values": [
-          -0.05,
-          -0.19,
-          0.18,
-          -0.46
+          -1.1809998,
+          -1.3209999,
+          -0.9509999,
+          -1.5909998
         ],
         "tolerance": 1e-05
       }
     },
     {
-      "id": "run-single",
+      "id": "run-single-calm",
+      "kind": "run",
+      "afterstates": [
+        {
+          "board_top": [
+            "..........",
+            "..........",
+            "..........",
+            "....#....."
+          ],
+          "board_bottom": [
+            "#.#.#.#.#.",
+            ".#.#.#.#.#",
+            "##########"
+          ],
+          "queue": [
+            "Z",
+            "S",
+            "O",
+            "J"
+          ],
+          "hold": "S",
+          "combo": -1,
+          "b2b": true,
+          "lines": 0,
+          "attack": 0,
+          "pending": 3
+        }
+      ],
+      "opponent": {
+        "board_bottom": [
+          "......####"
+        ],
+        "pending": 0,
+        "combo": -1,
+        "b2b": false,
+        "hold": null
+      },
+      "expect": {
+        "values": [
+          0.198
+        ],
+        "tolerance": 1e-05
+      }
+    },
+    {
+      "id": "run-single-no-opponent",
       "kind": "run",
       "afterstates": [
         {
@@ -433,7 +566,7 @@
       "id": "metadata",
       "kind": "metadata",
       "expect": {
-        "tetris.model_io": "1",
+        "tetris.model_io": "2",
         "tetris.rules": "0.3",
         "tetris.persona": "neutral"
       }

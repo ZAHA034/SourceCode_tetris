@@ -28,10 +28,14 @@ import org.junit.jupiter.api.TestFactory;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import kr.ac.jbnu.se.tetris.ai.Afterstate;
 import kr.ac.jbnu.se.tetris.ai.FeatureEncoder;
 import kr.ac.jbnu.se.tetris.ai.OnnxScorer;
+import kr.ac.jbnu.se.tetris.ai.Opponent;
+import kr.ac.jbnu.se.tetris.ai.PlayerState;
+import kr.ac.jbnu.se.tetris.ai.WinRate;
 import kr.ac.jbnu.se.tetris.core.Attack;
 import kr.ac.jbnu.se.tetris.core.GameModel;
 import kr.ac.jbnu.se.tetris.core.GarbageQueue;
@@ -46,6 +50,7 @@ import kr.ac.jbnu.se.tetris.core.Rules;
 import kr.ac.jbnu.se.tetris.core.SevenBag;
 import kr.ac.jbnu.se.tetris.core.Spin;
 import kr.ac.jbnu.se.tetris.core.SplitMix64;
+import kr.ac.jbnu.se.tetris.train.MatchReplay;
 
 /**
  * fixtures/ 의 공통 픽스처를 core 규칙 엔진으로 검사한다 (docs/FIXTURES.md).
@@ -103,13 +108,19 @@ class FixtureTest {
 	}
 
 	/**
-	 * @param dir 픽스처 파일이 있는 폴더 (model_io 의 모델 파일 경로 기준)
-	 * @param doc 픽스처 파일 전체 (model_io 의 파일 단위 필드 {@code model})
+	 * @param dir 픽스처 파일이 있는 폴더 (model_io, winprob 의 모델 파일 경로 기준)
+	 * @param doc 픽스처 파일 전체 (model_io, winprob 의 파일 단위 필드 {@code model})
 	 */
 	private static void checkCase(String type, JsonNode c, Path dir, JsonNode doc) throws Exception {
 		switch (type) {
 		case "model_io":
 			modelIo(c, dir, doc);
+			break;
+		case "match":
+			match(c);
+			break;
+		case "winprob":
+			winprob(c, dir, doc);
 			break;
 		case "game":
 			game(c);
@@ -406,6 +417,19 @@ class FixtureTest {
 		expectInt(expect, "sent_total", g.sentTotal());
 	}
 
+	/**
+	 * FIXTURES.md 5.10: 대전 기록을 시드와 배치 키로 다시 두어 엔진과 맞는지 확인하고(TRAINING.md 7.5), 턴마다의 모델 입력이
+	 * 기대값과 같은지 본다. 기대값은 같은 Java 인코더가 만든 것이라 Java 에게는 회귀 검사이고, Python 과의 교차 확인이 목적이다.
+	 */
+	private static void match(JsonNode c) {
+		List<ObjectNode> got = MatchReplay.check(req(c, "match"));
+		JsonNode want = req(req(c, "expect"), "inputs");
+		assertEquals(want.size(), got.size(), "턴 수");
+		for (int t = 0; t < got.size(); t++) {
+			assertEquals(want.get(t), got.get(t), "턴 " + t + " 의 모델 입력");
+		}
+	}
+
 	/** docs/MODEL_IO.md 7장: 인코딩, 모델 실행(Python onnxruntime 결과와 비교), 모델 꼬리표. */
 	private static void modelIo(JsonNode c, Path dir, JsonNode doc) throws Exception {
 		JsonNode expect = req(c, "expect");
@@ -414,32 +438,21 @@ class FixtureTest {
 		case "encode": {
 			JsonNode d = req(c, "afterstate");
 			Afterstate a = afterstate(d);
-			if (expect.has("features")) {
-				JsonNode want = expect.get("features");
-				assertEquals(FeatureEncoder.FEATURES, want.size(), "features 길이");
-				float[] expected = new float[FeatureEncoder.FEATURES];
-				for (int i = 0; i < expected.length; i++) {
-					expected[i] = (float) want.get(i).asDouble();
-				}
-				float[] actual = new float[FeatureEncoder.FEATURES];
-				FeatureEncoder.encodeFeatures(a, actual, 0);
-				assertArrayEquals(expected, actual, 0f, "features");
-			}
-			// board 텐서는 행 우선(0 행이 맨 위)으로 편 채워짐 여부와 같아야 한다.
-			Grid g = board(d, "board_bottom");
-			float[] expectedBoard = new float[FeatureEncoder.BOARD_SIZE];
-			int filled = 0;
-			for (int r = 0; r < Grid.HEIGHT; r++) {
-				for (int col = 0; col < Grid.WIDTH; col++) {
-					boolean on = g.get(r, col) != Grid.EMPTY;
-					expectedBoard[r * Grid.WIDTH + col] = on ? 1f : 0f;
-					filled += on ? 1 : 0;
-				}
-			}
-			float[] actualBoard = new float[FeatureEncoder.BOARD_SIZE];
-			FeatureEncoder.encodeBoard(a, actualBoard, 0);
-			assertArrayEquals(expectedBoard, actualBoard, 0f, "board 텐서");
-			expectInt(expect, "board_filled", filled);
+			float[] features = new float[FeatureEncoder.FEATURES];
+			FeatureEncoder.encodeFeatures(a, features, 0);
+			float[] boardTensor = new float[FeatureEncoder.BOARD_SIZE];
+			FeatureEncoder.encodeBoard(a, boardTensor, 0);
+			expectTensors(expect, board(d, "board_bottom"), boardTensor, features, "features");
+			break;
+		}
+		case "encode_opponent": {
+			JsonNode d = req(c, "opponent");
+			Opponent o = opponent(d);
+			float[] features = new float[FeatureEncoder.OPP_FEATURES];
+			FeatureEncoder.encodeOpponentFeatures(o, features, 0);
+			float[] boardTensor = new float[FeatureEncoder.BOARD_SIZE];
+			FeatureEncoder.encodeOpponentBoard(o, boardTensor, 0);
+			expectTensors(expect, board(d, "board_bottom"), boardTensor, features, "opp_features");
 			break;
 		}
 		case "run": {
@@ -448,10 +461,12 @@ class FixtureTest {
 			for (JsonNode d : req(c, "afterstates")) {
 				states.add(afterstate(d));
 			}
+			// opponent 가 없으면 상대가 없는 것이다 (FIXTURES.md 5.9).
+			Opponent opponent = c.has("opponent") ? opponent(c.get("opponent")) : Opponent.NONE;
 			double tolerance = req(expect, "tolerance").asDouble();
 			JsonNode want = req(expect, "values");
 			try (OnnxScorer scorer = OnnxScorer.load(dir.resolve(text(doc, "model")))) {
-				double[] got = scorer.score(states);
+				double[] got = scorer.score(states, opponent);
 				assertEquals(want.size(), got.length, "출력 개수");
 				for (int i = 0; i < got.length; i++) {
 					assertEquals(want.get(i).asDouble(), got[i], tolerance, "value[" + i + "]");
@@ -472,12 +487,134 @@ class FixtureTest {
 		}
 	}
 
+	/** docs/MODEL_IO.md 9.7 (FIXTURES.md 5.11): 승률 예측망의 인코딩, 모델 실행(Python onnxruntime 결과와 비교), 꼬리표. */
+	private static void winprob(JsonNode c, Path dir, JsonNode doc) throws Exception {
+		JsonNode expect = req(c, "expect");
+		String kind = text(c, "kind");
+		switch (kind) {
+		case "encode": {
+			JsonNode d = req(c, "state");
+			encodePlayer(expect, playerState(d), board(d, "board_bottom"));
+			break;
+		}
+		case "encode_record": {
+			// 기대 보드는 expect 의 board_bottom / board_top 이다. rows 를 푸는 방법이 Python 과 같은지 본다.
+			assertTrue(expect.has("board_bottom") || expect.has("board_top"), "encode_record 의 expect 에는 board_bottom 이 있어야 함");
+			encodePlayer(expect, recordState(req(c, "state")), board(expect, "board_bottom"));
+			break;
+		}
+		case "run": {
+			assumeOnnxRuntime();
+			List<PlayerState> p1 = new ArrayList<>();
+			List<PlayerState> p2 = new ArrayList<>();
+			for (JsonNode pair : req(c, "pairs")) {
+				p1.add(playerState(req(pair, "p1")));
+				p2.add(playerState(req(pair, "p2")));
+			}
+			double tolerance = req(expect, "tolerance").asDouble();
+			JsonNode want = req(expect, "values");
+			try (WinRate model = WinRate.load(dir.resolve(text(doc, "model")))) {
+				double[] got = model.p1Win(p1, p2);
+				assertEquals(want.size(), got.length, "출력 개수");
+				for (int i = 0; i < got.length; i++) {
+					assertEquals(want.get(i).asDouble(), got[i], tolerance, "p1_win[" + i + "]");
+				}
+			}
+			break;
+		}
+		case "metadata": {
+			assumeOnnxRuntime();
+			try (WinRate model = WinRate.load(dir.resolve(text(doc, "model")))) {
+				expect.fieldNames().forEachRemaining(
+						k -> assertEquals(expect.get(k).asText(), model.metadata().get(k), "꼬리표 " + k));
+			}
+			break;
+		}
+		default:
+			fail("모르는 winprob kind: " + kind);
+		}
+	}
+
+	/** 한 플레이어의 보드 텐서와 특징 52개를 기대값과 비교한다. 보드 텐서는 g 의 채워짐 여부와 같아야 한다. */
+	private static void encodePlayer(JsonNode expect, PlayerState s, Grid g) {
+		float[] features = new float[WinRate.FEATURES];
+		WinRate.encodeFeatures(s, features, 0);
+		float[] boardTensor = new float[WinRate.BOARD_SIZE];
+		WinRate.encodeBoard(s, boardTensor, 0);
+		expectTensors(expect, g, boardTensor, features, "p_features");
+	}
+
+	/** 픽스처의 상태 객체 (FIXTURES.md 5.11). 적지 않은 값은 MODEL_IO.md 의 기본값(콤보 -1 등). */
+	private static PlayerState playerState(JsonNode d) {
+		assertTrue(d.path("queue").isMissingNode() || d.path("queue").isArray(), "queue 는 블록 문자의 배열이어야 함");
+		List<PieceType> queue = texts(d.path("queue")).stream().map(PieceType::valueOf).collect(Collectors.toList());
+		return new PlayerState(board(d, "board_bottom"), PieceType.valueOf(text(d, "current")), queue, piece(d, "hold"),
+				d.path("combo").asInt(-1), bool(d, "b2b"), d.path("pending").asInt(0));
+	}
+
+	/** 기록 match-1 의 state 객체 그대로 (TRAINING.md 7.3). 모든 필드가 있어야 한다. */
+	private static PlayerState recordState(JsonNode d) {
+		JsonNode rows = req(d, "rows");
+		assertEquals(Grid.HEIGHT, rows.size(), "rows 개수");
+		Grid g = new Grid();
+		for (int r = 0; r < Grid.HEIGHT; r++) {
+			int bits = rows.get(r).asInt();
+			for (int col = 0; col < Grid.WIDTH; col++) {
+				if ((bits >> col & 1) != 0) {
+					g.set(r, col, 9);
+				}
+			}
+		}
+		List<PieceType> queue = text(d, "queue").chars().mapToObj(ch -> PieceType.fromLetter((char) ch))
+				.collect(Collectors.toList());
+		assertTrue(req(d, "hold").isNull() || req(d, "hold").isTextual(), "hold 는 문자 또는 null");
+		return new PlayerState(g, PieceType.valueOf(text(d, "current")), queue, piece(d, "hold"), integer(d, "combo"),
+				req(d, "b2b").asBoolean(), integer(d, "pending"));
+	}
+
+	/**
+	 * encode 계열 사례: {@code features} 는 값이 정확히 같아야 하고, 보드 텐서는 보드의 채워짐 여부를 행 우선(0 행이 맨 위)으로
+	 * 편 것과 같아야 한다. {@code board_filled} 는 1 의 개수다.
+	 */
+	private static void expectTensors(JsonNode expect, Grid g, float[] actualBoard, float[] actualFeatures, String what) {
+		if (expect.has("features")) {
+			JsonNode want = expect.get("features");
+			assertEquals(actualFeatures.length, want.size(), what + " 길이");
+			float[] expected = new float[actualFeatures.length];
+			for (int i = 0; i < expected.length; i++) {
+				expected[i] = (float) want.get(i).asDouble();
+			}
+			assertArrayEquals(expected, actualFeatures, 0f, what);
+		}
+		float[] expectedBoard = new float[FeatureEncoder.BOARD_SIZE];
+		int filled = 0;
+		for (int r = 0; r < Grid.HEIGHT; r++) {
+			for (int col = 0; col < Grid.WIDTH; col++) {
+				boolean on = g.get(r, col) != Grid.EMPTY;
+				expectedBoard[r * Grid.WIDTH + col] = on ? 1f : 0f;
+				filled += on ? 1 : 0;
+			}
+		}
+		assertArrayEquals(expectedBoard, actualBoard, 0f, "보드 텐서");
+		expectInt(expect, "board_filled", filled);
+	}
+
 	/** 픽스처의 afterstate 객체 (FIXTURES.md 5.9). 적지 않은 값은 MODEL_IO.md 의 기본값(콤보 -1 등). */
 	private static Afterstate afterstate(JsonNode d) {
 		List<PieceType> queue = texts(d.path("queue")).stream().map(PieceType::valueOf).collect(Collectors.toList());
-		PieceType hold = d.hasNonNull("hold") ? PieceType.valueOf(d.get("hold").asText()) : null;
-		return new Afterstate(board(d, "board_bottom"), queue, hold, d.path("combo").asInt(-1), bool(d, "b2b"),
+		return new Afterstate(board(d, "board_bottom"), queue, piece(d, "hold"), d.path("combo").asInt(-1), bool(d, "b2b"),
 				d.path("lines").asInt(0), d.path("attack").asInt(0), d.path("pending").asInt(0));
+	}
+
+	/** 픽스처의 opponent 객체 (FIXTURES.md 5.9, MODEL_IO.md 2.2). 적지 않은 값은 상대가 없을 때와 같다. */
+	private static Opponent opponent(JsonNode d) {
+		return new Opponent(board(d, "board_bottom"), d.path("pending").asInt(0), d.path("combo").asInt(-1),
+				bool(d, "b2b"), piece(d, "hold"));
+	}
+
+	/** 블록 문자 필드. 없거나 null 이면 null. */
+	private static PieceType piece(JsonNode d, String field) {
+		return d.hasNonNull(field) ? PieceType.valueOf(d.get(field).asText()) : null;
 	}
 
 	// ------------------------------------------------------------------ 보드

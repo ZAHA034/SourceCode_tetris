@@ -7,8 +7,8 @@ import kr.ac.jbnu.se.tetris.core.Grid;
 /**
  * 비상용 기준 AI. 학습 모델을 쓸 수 없을 때 대신 쓰는 가장 단순한 평가다.
  * <p>
- * 높이 합, 구멍, 울퉁불퉁함, 지운 줄만 본다(널리 쓰이는 4-특징 평가의 가중치). 계획서 3단계에서
- * 페르소나 휴리스틱 AI 가 생기면 그쪽이 기본 대체재가 되고, 이 클래스는 최후의 안전장치로만 남는다.
+ * 높이 합, 구멍, 울퉁불퉁함, 지운 줄만 본다(널리 쓰이는 4-특징 평가의 가중치). 상대 상태는 보지 않는다.
+ * 학습의 세대 0 도 이 AI 끼리 둔다(docs/TRAINING.md 2장).
  */
 public final class BaselineScorer implements PlacementScorer {
 
@@ -18,7 +18,7 @@ public final class BaselineScorer implements PlacementScorer {
 	private static final double W_BUMPINESS = -0.184483;
 
 	@Override
-	public double[] score(List<Afterstate> candidates) {
+	public double[] score(List<Afterstate> candidates, Opponent opponent) {
 		double[] out = new double[candidates.size()];
 		for (int i = 0; i < out.length; i++) {
 			out[i] = evaluate(candidates.get(i));
