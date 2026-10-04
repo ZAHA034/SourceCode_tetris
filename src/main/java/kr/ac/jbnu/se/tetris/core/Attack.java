@@ -60,6 +60,21 @@ public final class Attack {
 		return new Attack(attack, newCombo, newB2b);
 	}
 
+	/**
+	 * 공격의 내역 {기본, B2B 보너스, 콤보 보너스, 퍼펙트 클리어 보너스} (화면 표시용). 합은 언제나
+	 * {@link #compute} 의 {@link #attack()} 과 같다. 인자는 compute 와 같다.
+	 */
+	public static int[] breakdown(int combo, boolean b2b, int lines, Spin spin, boolean perfectClear) {
+		if (lines == 0) {
+			return new int[4];
+		}
+		int base = spin == Spin.FULL ? TSPIN_FULL[lines] : spin == Spin.MINI ? TSPIN_MINI[lines] : NORMAL[lines];
+		boolean eligible = lines == 4 || spin != Spin.NONE;
+		int b2bBonus = eligible && b2b ? 1 : 0;
+		int comboBonus = COMBO_BONUS[Math.min(combo + 1, COMBO_BONUS.length - 1)];
+		return new int[] { base, b2bBonus, comboBonus, perfectClear ? PERFECT_CLEAR_BONUS : 0 };
+	}
+
 	/** 상쇄 전 총 공격 줄 수. */
 	public int attack() {
 		return attack;

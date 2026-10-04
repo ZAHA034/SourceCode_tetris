@@ -14,7 +14,9 @@ import kr.ac.jbnu.se.tetris.core.PlacementFinder.Placement;
  * <p>
  * 화면과 무관한 순수 규칙 상태이며 결정론적이다. 같은 시드, 같은 배치 순서면 언제나 같은 결과가 나온다.
  * 두 플레이어 대전은 이 객체 두 개와 {@link #receive(int)} 로 만든다(RULES 12.2, 12.3).
- * 시간(중력, 락 딜레이)은 아직 없다.
+ * 시간(중력, 락 딜레이)은 {@link TimedPlayer} 가 맡고, 이 객체에는 실시간 조작에 필요한 것만 있다: 블록 도중의 홀드
+ * ({@link #holdNow()}), 움직이던 블록을 그 자리에서 고정({@link #lock(PieceState)}), 블록 도중 상태에서의 배치 탐색
+ * ({@link #placementsFrom(PieceState)}).
  */
 public final class GameModel {
 
@@ -121,6 +123,7 @@ public final class GameModel {
 
 	private PieceType current;
 	private PieceType hold;
+	private boolean holdUsed; // 지금 블록에서 홀드를 썼는가 (RULES 4장: 블록 하나당 1회)
 	private int combo = -1;
 	private boolean b2b;
 	private Topout topout = Topout.NONE;
@@ -161,6 +164,7 @@ public final class GameModel {
 		this.schedulerRng = o.schedulerRng.copy();
 		this.current = o.current;
 		this.hold = o.hold;
+		this.holdUsed = o.holdUsed;
 		this.combo = o.combo;
 		this.b2b = o.b2b;
 		this.topout = o.topout;
@@ -179,16 +183,27 @@ public final class GameModel {
 
 	/**
 	 * 지금 둘 수 있는 모든 최종 배치 (RULES 14장). 현재 블록의 배치와, 홀드를 쓰는 배치(키가 {@code h1})를 함께 준다.
-	 * 홀드 블록이 현재 블록과 같으면 홀드해도 달라지는 것이 없으므로 홀드 배치는 빼고, 게임이 끝났으면 비어 있다.
+	 * 홀드 블록이 현재 블록과 같거나 이 블록에서 이미 홀드를 썼으면 홀드 배치는 빼고, 게임이 끝났으면 비어 있다.
 	 * 락 아웃이 되는 배치도 규칙상 둘 수 있는 수라서 들어 있다.
 	 */
 	public Map<String, Placement> placements() {
+		return isOver() ? new LinkedHashMap<>() : placementsFrom(PieceState.spawn(current));
+	}
+
+	/**
+	 * 블록 도중의 상태 {@code start} 에서 둘 수 있는 배치 (RULES 14.1 "블록 도중 재결정"). 시작 상태의 마지막 조작과 킥
+	 * 번호를 이어받는다. 홀드 배치는 {@link #placements()} 와 같은 조건으로 스폰 상태에서 찾는다.
+	 */
+	public Map<String, Placement> placementsFrom(PieceState start) {
+		if (start.type() != current) {
+			throw new IllegalArgumentException("움직이는 블록은 " + current + " 인데 시작 상태는 " + start.type());
+		}
 		Map<String, Placement> all = new LinkedHashMap<>();
 		if (isOver()) {
 			return all;
 		}
-		all.putAll(PlacementFinder.find(grid, PieceState.spawn(current), false));
-		if (hold != current) {
+		all.putAll(PlacementFinder.find(grid, start, false));
+		if (!holdUsed && hold != current) {
 			all.putAll(PlacementFinder.find(grid, PieceState.spawn(holdOutPiece()), true));
 		}
 		return all;
@@ -208,17 +223,10 @@ public final class GameModel {
 	 * 도달 가능성은 다시 확인하지 않고, 블록 종류와 "놓일 수 있고 바닥에 닿아 있음"만 확인한다.
 	 */
 	public LockResult apply(Placement p) {
-		if (isOver()) {
-			throw new IllegalStateException("이미 끝난 게임: " + topout);
+		if (p.hold() && holdUsed) {
+			throw new IllegalArgumentException("이 블록은 이미 홀드를 썼다: " + p.key());
 		}
-		PieceType expected = p.hold() ? holdOutPiece() : current;
-		PieceState s = p.state();
-		if (s.type() != expected) {
-			throw new IllegalArgumentException("놓을 블록은 " + expected + " 인데 배치는 " + s.type());
-		}
-		if (!grid.fits(s.type(), s.rotation(), s.x(), s.y()) || !Movement.isGrounded(grid, s)) {
-			throw new IllegalArgumentException("놓일 수 없거나 바닥에 닿지 않은 배치: " + p.key());
-		}
+		check(p.hold() ? holdOutPiece() : current, p.state());
 
 		// RULES 4장: 홀드가 비었으면 현재 블록을 넣고 다음 블록(p1)을 쓴다. 차 있으면 맞바꾼다.
 		if (p.hold()) {
@@ -227,7 +235,47 @@ public final class GameModel {
 			}
 			hold = current;
 		}
+		return lockState(p.state());
+	}
 
+	/**
+	 * 움직이던 블록을 상태 {@code s} 그대로 고정한다(실시간 조작의 하드드롭·락 딜레이 만료, GAME.md 3장). 홀드는
+	 * {@link #holdNow()} 로 이미 했어야 한다. {@code s} 는 지금 블록이고, 놓일 수 있고 바닥에 닿아 있어야 한다.
+	 */
+	public LockResult lock(PieceState s) {
+		check(current, s);
+		return lockState(s);
+	}
+
+	/**
+	 * 지금 블록을 홀드한다 (RULES 4장). 홀드가 비었으면 지금 블록을 넣고 다음 블록을, 차 있으면 맞바꿔 꺼낸 블록을
+	 * 스폰한다. 이 블록에서 이미 홀드를 썼거나 게임이 끝났으면 아무것도 하지 않고 false. 스폰에서 블록 아웃이 날 수 있다.
+	 */
+	public boolean holdNow() {
+		if (isOver() || holdUsed) {
+			return false;
+		}
+		PieceType out = hold != null ? hold : bag.next();
+		hold = current;
+		holdUsed = true;
+		spawn(out);
+		return true;
+	}
+
+	private void check(PieceType expected, PieceState s) {
+		if (isOver()) {
+			throw new IllegalStateException("이미 끝난 게임: " + topout);
+		}
+		if (s.type() != expected) {
+			throw new IllegalArgumentException("놓을 블록은 " + expected + " 인데 배치는 " + s.type());
+		}
+		if (!grid.fits(s.type(), s.rotation(), s.x(), s.y()) || !Movement.isGrounded(grid, s)) {
+			throw new IllegalArgumentException("놓일 수 없거나 바닥에 닿지 않은 배치: " + s);
+		}
+	}
+
+	/** RULES 7장 순서대로 고정한다. 홀드 처리는 끝난 뒤다. */
+	private LockResult lockState(PieceState s) {
 		Locking.Outcome out = Locking.lock(grid, s); // 1~5단계
 		if (out.lockOut()) {
 			topout = Topout.LOCK_OUT;
@@ -254,7 +302,8 @@ public final class GameModel {
 		if (scheduler != Scheduler.NONE && pieces % scheduler.every == 0) { // 13장: 9단계 전
 			garbage.receive(scheduler.lines(schedulerRng));
 		}
-		spawn(bag.next()); // 9단계
+		holdUsed = false; // 9단계
+		spawn(bag.next());
 		return new LockResult(out.spin(), out.lines(), out.perfectClear(), a.attack(), sent, risen, topout);
 	}
 
@@ -282,6 +331,11 @@ public final class GameModel {
 		return grid.copy();
 	}
 
+	/** 보드를 복사 없이 넘긴다. 같은 패키지의 {@link TimedPlayer} 만 읽기용으로 쓴다. */
+	Grid gridView() {
+		return grid;
+	}
+
 	/** 칸 값. 복사 없이 읽는다. */
 	public int cell(int row, int col) {
 		return grid.get(row, col);
@@ -304,6 +358,11 @@ public final class GameModel {
 	/** 홀드 칸, 비었으면 null. */
 	public PieceType hold() {
 		return hold;
+	}
+
+	/** 지금 블록에서 홀드를 이미 썼는가. 썼으면 블록이 고정될 때까지 다시 홀드할 수 없다. */
+	public boolean holdUsed() {
+		return holdUsed;
 	}
 
 	/** 지금까지의 콤보 (RULES 9.1, 없으면 -1). */

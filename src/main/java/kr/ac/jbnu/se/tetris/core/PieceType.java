@@ -4,7 +4,7 @@ package kr.ac.jbnu.se.tetris.core;
  * 블록 종류와 회전 상태별 칸 배치 (RULES 3장).
  * <p>
  * 선언 순서가 곧 7-bag 의 기준 순서이고(RULES 5.3), {@link #code()} 는 JSON 보드의 칸 값이다(RULES 2장).
- * 기존 {@code Tetrominoes} 와는 순서가 다르므로 섞어 쓰지 않는다.
+ * (옛 {@code Tetrominoes} 와는 순서가 달랐다. 10-04 에 지웠다.)
  */
 public enum PieceType {
 	I(4, new int[][] { { 1, 0 }, { 1, 1 }, { 1, 2 }, { 1, 3 } }),
