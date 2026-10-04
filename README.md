@@ -32,7 +32,7 @@
 | 대전 규칙 명세 ([RULES.md](docs/RULES.md) 0.3) | **완료**. 10 × 24 보드, 7-bag, SRS 회전, T-spin, 공격·가비지, 패배 판정, 진행 방식까지. 일부 시간 관련 수치는 `[초안]` |
 | 규칙 엔진 (`core` 패키지) | **완료·검증**. 규칙대로 한 판을 끝까지 진행하는 `GameModel`, AI가 둘 수 있는 모든 자리를 찾는 `PlacementFinder` 포함 |
 | 학습 모델 실행 통로 (`ai` 패키지) | **완료·검증**. 모델 입력 형식 2(상대 상태 포함). Python에서 만든 ONNX 모델을 Java가 실행하고, 두 언어의 결과가 같은 것까지 확인(실제 가치망 구조 포함) |
-| 빌드·테스트 | **완료**. Gradle 9.8, Java 21, Java 테스트 192개와 Python 시험 60개 전부 통과, 경고 0 |
+| 빌드·테스트 | **완료**. Gradle 9.8, Java 21, Java 테스트 197개와 Python 시험 62개 전부 통과, 경고 0 |
 | 2인 대전 러너(학습용), 대전 기록 (`train` 패키지) | **완료·검증**. AI끼리 블록 동기 대전을 여러 스레드로 두고 기록(`match-1`)을 남긴다. 512판에 약 10초. 다음 블록까지 보는 2수 탐색을 선택할 수 있다 |
 | 딥러닝 가치망 (단계 A) | **완료(10-02).** 중립 AI가 기준 AI를 **88%**(1수), **98%**(다음 블록까지 보는 2수 탐색) 이긴다. 학습·개발에 쓰지 않은 시드 1,000판으로 잰 값([TRAINING.md](docs/TRAINING.md) 12.2). 첫 학습이 76%에서 멈춘 원인은 기준 평가의 비중이 커서 신경망 판단을 누른 것 |
 | 승률 예측망 (과제 2번) | **모델 완료(10-02).** 두 플레이어의 상태 → P1이 이길 확률(형식 `winprob-1`), Java `WinRate`. 시험 판 보정 ECE 0.006 ([TRAINING.md](docs/TRAINING.md) 10.6) |
@@ -40,14 +40,14 @@
 | 휴리스틱 페르소나 AI | 뒤로 미룸 (학습을 먼저 하기로 10-01 결정) |
 | 게임 화면 (`ui` 패키지) | **첫 판 완료(10-04).** `gradlew run`. 사람 대 AI(난이도 5단계 × 페르소나), 혼자 연습. 2인 보드, 고스트, 홀드, 미리보기 5개, 받을 가비지 막대, **예측 승률 막대**, 결과 화면. 옛 1인용 코드는 지웠다. [GAME.md](docs/GAME.md) |
 | 실시간 규칙, AI 조작 | **완료(10-04).** 1ms 틱의 중력·락 딜레이(500ms, 리셋 15회)·홀드(`TimedPlayer`, `TimedMatch`). AI는 생각 지연과 초당 입력 수 안에서 사람처럼 조작한다(`AiController`) |
-| 난이도 5단계 | **[초안] 완료(10-04).** 두뇌는 **학습량**(학습 0세대 → 10 → 38 → 최종 → 최종 + 2수 탐색, 기준 AI 상대 0.17 → 0.68 → 0.76 → 0.90 → 0.99)으로, 조작 속도와 중력 상한은 계획서 7장으로 나눈다 |
+| 난이도 5단계 | **[초안] 완료(10-04).** 두뇌는 **학습량**(학습 0세대 → 10 → 38 → 최종 → 최종 + 2수 탐색, 기준 AI 상대 0.17 → 0.68 → 0.76 → 0.90 → 0.99)으로, 조작 속도와 중력 상한은 계획서 7장을 바탕으로 나눈다. 10-04에 사용자가 해 보고 1~3단계를 약 20% 늦추고, 단계 이름을 초급·중급·상급·최상급·불가능으로 바꿨다([GAME.md](docs/GAME.md) 6.1) |
 
 과제 기능표와의 대응:
 
 | 과제 항목 | 이 프로젝트에서 | 상태 |
 |---|---|---|
-| **1번** 딥러닝 AI와 난이도별 대결, 학습 가중치 클러스터링으로 페르소나 | 딥러닝 가치망 + 학습된 페르소나 임베딩 클러스터링 + 난이도 5단계 | 가치망 완료(기준 AI 상대 88%, 2수 탐색 98%). **대결 화면과 난이도 5단계 완료(10-04).** 페르소나는 도구·검증 완료, 본 학습 진행 중 |
-| **2번** (가능하면) 사전 학습 + 실시간 예상 승률 | 학습용 AI 대전 기록으로 학습하는 딥러닝 승률 예측망 | **완료**: 모델(10-02, 시험 판 ECE 0.006)과 화면의 예측 승률 막대(10-04) |
+| **1번** 딥러닝 AI와 난이도별 대결, 학습 가중치 클러스터링으로 페르소나 | 딥러닝 가치망 + 학습된 페르소나 임베딩 클러스터링 + 난이도 5단계 | 가치망 완료(기준 AI 상대 88%, 2수 탐색 98%). **대결 화면과 난이도 5단계 완료(10-04).** 페르소나는 본 학습 `p04`까지 마쳤고 원형 넷을 4·5단계(최상급·불가능)에서 고른다 |
+| **2번** (가능하면) 사전 학습 + 실시간 예상 승률 | 학습용 AI 대전 기록으로 학습하는 딥러닝 승률 예측망 | **완료**: 모델(10-02, 시험 판 ECE 0.006)과 화면의 예측 승률 막대(10-04). 10-04 저녁에 실시간 판으로 다시 학습한 `wp02`로 바꿨다(실시간 시험 판 log loss 0.360, 옛 모델 0.520) |
 | **3번** 한 줄 지우면 상대에게 한 줄 공격 | 규칙 0.3: 지운 줄 수만큼 공격 (1/2/3/4) | **완료** |
 | 13번 다음 블록 3~4개 + 원하는 블록으로 교체 | 반영하지 않음 (미리보기 5개 + 홀드 유지) | — |
 | 7·9·10번 판 교체, 돌발 타임, 방해 블록 | 반영하지 않음 (10-01) | — |
@@ -171,8 +171,8 @@ Java와 Python이 **같은 JSON을 읽어 같은 결과를 내야 하는** 테�
 
 | 검사 | 결과 |
 |---|---|
-| `gradlew build` | **Java 테스트 192개 통과**, 컴파일 경고 0, Gradle 경고 0 |
-| Python 시험 | **60개 통과** (`python -m unittest discover -s python/tests`) |
+| `gradlew build` | **Java 테스트 197개 통과**, 컴파일 경고 0, Gradle 경고 0 |
+| Python 시험 | **62개 통과** (`python -m unittest discover -s python/tests`) |
 | 공통 테스트 사례 | 16개 파일, **87개 사례** 모두 통과 |
 | 독립 검증 | 엔진 코드를 보지 않은 검증 에이전트 4개가 규칙서만 보고 사례 35개의 답을 다시 계산 → **불일치 0** (규칙 0.2 당시). 이때 찾은 모호한 문장 30여 건을 규칙서에 반영 |
 | 테스트가 오류를 잡는가 | 기대값을 일부러 틀리게 바꾼 복사본으로 시험: 규칙 오류 6/6, 규칙+형식 오류 10/10, 모델 입출력 오류 2/2, 승률 예측망 사례 4/4, 좌우 뒤집은 기대 보드 3/3 모두 검출 |
@@ -204,7 +204,7 @@ Java와 Python이 **같은 JSON을 읽어 같은 결과를 내야 하는** 테�
 - 10-04: **게임 첫 판**(화면, 실시간 규칙, AI 조작기, 예측 승률 막대), **난이도 사다리와 5단계**, 수비형 보상 다시 설계, 학습 러너 고정. [docs/PROGRESS.md](docs/PROGRESS.md) 0.9.
 
 1. **사람이 직접 해 보기:** 키 감각과 단계별 체감 난이도를 보고 생각 지연·초당 입력·온도를 조정(계획서 7장 목표: 단계별 사람 승률 대략 90 / 70 / 50 / 30 / 10%)
-2. **승률 예측망 다시 학습 (`wp02`):** 실제 게임과 비슷한 실시간 판 2만 판(`wpt01`, 생성 중)과 게임에서 사람이 둔 판(`runs/human/`에 자동 저장, `-Dtetris.records=off`로 끔)을 더해 다시 학습한다 ([TRAINING.md](docs/TRAINING.md) 10.9)
+2. **승률 예측망을 사람 판으로 확인하기:** 실시간 판 84,000판으로 다시 학습한 `wp02`를 게임에 넣었다(실시간 시험 판 log loss 0.360, 옛 `wp01`은 0.520). 사람 판에서도 나은지는 약 50판이면 가려진다. 사람 판은 게임이 `runs/human/`에 자동 저장한다(`"-Dtetris.records=off"`로 끔) ([TRAINING.md](docs/TRAINING.md) 10.9~10.11)
 3. 승률 막대를 사람 대 AI 대전에 맞춰 다시 보정할지
 
 **아직 없는 것:** AI끼리 관전, 2인 키보드 대전, 키 설정 화면, 효과음, 휴리스틱 페르소나 AI.
@@ -234,8 +234,8 @@ Java와 Python이 **같은 JSON을 읽어 같은 결과를 내야 하는** 테�
    .\gradlew.bat build     # Windows PowerShell
    ./gradlew build         # macOS / Linux
    ```
-   끝에 `테스트 160개: 통과 160, 실패 0, 건너뜀 0`이 나오면 정상이다. Intel Mac에서는 ONNX 관련 테스트가 "건너뜀"으로 나오는데, 이것도 정상이다.
-4. IDE에서 연다(9장 끝). 게임은 `gradlew run`으로 띄운다. 학습한 모델로 두려면 모델 묶음 `models/`가 있어야 하고(`python python/tools/make_bundle.py`, 학습 결과 `runs/`가 필요), 없으면 모든 단계가 기준 AI로 둔다.
+   끝에 `테스트 N개: 통과 N, 실패 0, 건너뜀 0`(10-04 기준 197개)이 나오면 정상이다. Intel Mac에서는 ONNX 관련 테스트가 "건너뜀"으로 나오는데, 이것도 정상이다.
+4. IDE에서 연다(9장 끝). 게임은 `gradlew run`으로 띄운다. 학습한 모델 묶음 `models/`가 저장소에 들어 있어서, 받자마자 학습한 AI와 둘 수 있다. `models/`가 없으면 모든 단계가 기준 AI로 둔다. 묶음을 다시 만들려면 `python python/tools/make_bundle.py --p04-personas`를 쓰는데, 학습 결과 `runs/`가 필요하다.
 5. 학습·분석 작업을 맡는다면 Python 환경을 만든다(11장).
 
 ## 7. 알아 두면 좋은 개념
@@ -256,7 +256,7 @@ Java와 Python이 **같은 JSON을 읽어 같은 결과를 내야 하는** 테�
 - **커밋 전에 `gradlew build`가 통과하고 경고가 0인지 확인한다.**
 - **도구·라이브러리를 추가하면 같은 커밋에서 이 README(10·11장)를 고친다.**
 - **모델 입력 형식을 바꿀 때는** [MODEL_IO.md](docs/MODEL_IO.md) → `fixtures/model_io/` → Java·Python 코드 순서로 고치고, `python/tools/make_test_model.py`, `make_value_fixture.py`로 시험 모델을 다시 만든다. **대전 기록 형식**은 [TRAINING.md](docs/TRAINING.md) 7장 → `fixtures/match/`(`gradlew matchFixture`) → 코드 순서다.
-- 학습 결과(`runs/`)는 저장소에 올리지 않는다. 게임에 쓸 모델 파일을 올리는 방법은 아직 정하지 않았다.
+- 학습 결과(`runs/`)는 저장소에 올리지 않는다. 게임에 쓰는 모델 묶음은 `models/`(ONNX)에, 이어 학습할 핵심 체크포인트는 `weights/`([weights/README.md](weights/README.md))에 올린다.
 - 손으로 만든 테스트 사례에는 계산 과정을 `note`에 남긴다. 구현이 낸 값을 그대로 기대값으로 붙여 넣지 않는다.
 - 줄바꿈은 `.gitattributes`가 LF로 맞춘다(Windows 배치 파일만 CRLF). `python/.venv/`, `build/`, `.idea/`는 올리지 않는다.
 - `python/requirements*.txt`는 **ASCII로만** 쓴다(한국어 Windows에서 pip이 한글을 읽지 못한다).
@@ -280,6 +280,13 @@ gradlew build
 ```
 
 아래 표의 `gradlew`는 줄여 쓴 것이다. PowerShell에서는 `.\gradlew.bat`, macOS·Linux에서는 `./gradlew`로 입력한다.
+
+게임 설정(`-Dtetris.…`)을 줄 때 **PowerShell에서는 따옴표로 감싼다.** 감싸지 않으면 PowerShell이 `-Dtetris.fullscreen=true`를 `-Dtetris`와 `.fullscreen=true` 둘로 나눠 넘긴다.
+
+```powershell
+.\gradlew.bat run "-Dtetris.fullscreen=true"   # 전체 화면으로 시작 (F11로도 켜고 끈다)
+.\gradlew.bat run "-Dtetris.records=off"       # 사람 판 기록을 남기지 않음
+```
 
 | 명령 | 하는 일 |
 |---|---|
@@ -340,6 +347,7 @@ gradlew build
 | [python/tools/train_loop.py](python/tools/train_loop.py) | **학습 루프** (PyTorch 필요). 결과는 `runs/<실행 이름>/` | `python python/tools/train_loop.py --run r01 --gens 80` |
 | [python/tools/evaluate.py](python/tools/evaluate.py) | 모델을 1,000판으로 다시 재기(95% 범위), β만 바꿔 내보내기, 2수 탐색 | `python python/tools/evaluate.py --model <모델.onnx> --seeds 930001:930500 --search '{"beam": 8}'` |
 | [python/tools/make_winprob_data.py](python/tools/make_winprob_data.py), [train_winprob.py](python/tools/train_winprob.py) | 승률 예측망 자료 만들기(Java 대전 러너)와 학습·평가·내보내기 | `python python/tools/make_winprob_data.py --run wp01 --matches 40000`, `python python/tools/train_winprob.py --run wp01` |
+| [python/tools/winprob_learning_curve.py](python/tools/winprob_learning_curve.py), [plot_winprob_curve.py](python/tools/plot_winprob_curve.py), [winprob_speed_subsets.py](python/tools/winprob_speed_subsets.py) | 승률 예측망 학습 곡선(판 수별 성적, 사람 판 몇 판이면 잴 수 있나), 그 그림(`docs/figures/`, matplotlib 필요), 속도 차이별 비교 ([TRAINING.md](docs/TRAINING.md) 10.10~10.11) | `python python/tools/plot_winprob_curve.py --run wplc02 --test-games 8000 --png docs/figures/winprob_learning_curve_80k.png` |
 | [python/tools/make_winprob_fixture.py](python/tools/make_winprob_fixture.py) | `fixtures/winprob/` 사례와 시험용 승률 모델 생성 (PyTorch 필요) | `python python/tools/make_winprob_fixture.py` |
 | [python/tools/train_personas.py](python/tools/train_personas.py) | 페르소나 학습 루프 (PyTorch 필요) | `python python/tools/train_personas.py --run p03 --gens 11 --init runs/a2/checkpoints/gen-055.pt` |
 | [python/tools/analyze_personas.py](python/tools/analyze_personas.py) | 페르소나 분석과 게임용 파일 (scikit-learn 필요) | `python python/tools/analyze_personas.py --run p03 --gen 10 --reference runs/a2/models/value_ai00_gen-055.onnx` |
@@ -393,6 +401,8 @@ python python/tools/train_loop.py --run r01 --gens 80
 
 버전은 [python/requirements.txt](python/requirements.txt)와 [python/requirements-train.txt](python/requirements-train.txt)에 고정한다. 시험은 표준 `unittest`라 따로 설치할 것이 없다.
 
+학습 곡선 그림(`python/tools/plot_winprob_curve.py`)만 **matplotlib**(3.11.2로 그림)이 더 필요하다. 그림을 다시 그릴 때만 쓰므로 requirements 파일에는 넣지 않았다(`python -m pip install matplotlib`).
+
 ## 12. 폴더 구조
 
 ```
@@ -408,7 +418,7 @@ python/tools/                                      학습 루프, 픽스처·시
 python/tests/                                      Python 시험 (unittest)
 runs/                                              학습 결과 (git 제외)
 models/                                            게임용 모델 묶음 (ONNX, 약 6MB, git 에 포함: 받자마자 학습한 AI 로 게임할 수 있다)
-weights/                                           학습을 이어 할 때 쓰는 핵심 PyTorch 체크포인트 (약 9MB, weights/README.md)
+weights/                                           학습을 이어 할 때 쓰는 핵심 PyTorch 체크포인트 (약 10MB, weights/README.md)
 docs/                                              계획서, 규칙 명세, 픽스처 형식, 모델 입출력 형식, 학습 설계, 진행 상황
 tools/                                             보조 스크립트
 REFACTORING.md                                     기존 코드 정리 기록 (2026-09-26)
