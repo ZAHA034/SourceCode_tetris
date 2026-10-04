@@ -65,6 +65,13 @@ def load_cached(cache: Path, files: list[Path], log: Log, timed_stride: int = 1)
     return data
 
 
+def record_files(data_dir: Path, pattern: str) -> list[Path]:
+    """data_dir 아래에서 pattern 에 맞는 기록 파일. 생성기의 묶음(chunk-*)은 summary.json 이 있는 것, 곧 끝까지 만든 것만
+    쓴다. 도중에 멈춘 묶음의 파일은 gzip 이 잘려 있을 수 있다. 사람 판(games/)처럼 묶음이 아닌 폴더는 그대로 쓴다."""
+    return [f for f in sorted(data_dir.glob(pattern))
+            if not f.parent.name.startswith("chunk-") or (f.parent / "summary.json").exists()]
+
+
 def describe(name: str, d: wp.Data) -> dict:
     ids = np.unique(d.match)
     results = [d.matches[i]["result"] for i in ids]
@@ -308,6 +315,9 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--run", default="wp01", help="결과 폴더 runs/<run>")
     p.add_argument("--data-run", default=None, help="자료를 읽을 실행 (기본: --run). 설정을 바꿔 비교할 때 자료를 함께 쓴다")
+    p.add_argument("--data-stride", type=int, default=1,
+                   help="주 자료가 실시간 기록(timed-1)이면 판마다 표본을 이만큼에 하나씩 쓴다. 실시간 판만으로 학습할 때 3 "
+                        "(TRAINING.md 10.10). 블록 동기 기록(match-1)에는 영향이 없다")
     p.add_argument("--extra-data", action="append", default=[], metavar="RUN",
                    help="자료를 더할 실행 (runs/<RUN>/data/*/*.jsonl.gz, 예: 실시간 자료 wpt01, 사람 판 human). 여러 번 줄 수 있다")
     p.add_argument("--extra-stride", type=int, default=3,
@@ -333,12 +343,13 @@ def main() -> None:
     torch.backends.cudnn.benchmark = True
     log(f"[설정] {json.dumps(vars(args), ensure_ascii=False)} | 장치 {device}")
 
-    data = load_cached(data_dir / "dataset.npz", sorted((data_dir / "data").glob("chunk-*/w*.jsonl.gz")), log)
+    data = load_cached(data_dir / "dataset.npz", record_files(data_dir / "data", "chunk-*/w*.jsonl.gz"), log,
+                       args.data_stride)
     extras = []
     for extra_run in args.extra_data:
         extra_dir = ROOT / "runs" / extra_run
         # 생성기의 묶음(chunk-*/w*.jsonl.gz)과 게임이 남긴 사람 판(games/*.jsonl.gz)을 모두 읽는다
-        extra = load_cached(extra_dir / "dataset.npz", sorted((extra_dir / "data").glob("*/*.jsonl.gz")), log,
+        extra = load_cached(extra_dir / "dataset.npz", record_files(extra_dir / "data", "*/*.jsonl.gz"), log,
                             args.extra_stride)
         log(f"[자료] 더한 자료 {extra_run}: {len(extra.matches)}판, 표본 {len(extra)}개 (판마다 {args.extra_stride}개에 하나)")
         extras.append(extra)
@@ -375,7 +386,9 @@ def main() -> None:
     results = {"config": train_config, "eval_config": vars(args), "parameters": wp.parameter_count(net),
                "train_seconds": train_sec, "history": history, "data": {k: describe(k, d) for k, d in splits.items()}}
     data_config = data_dir / "data" / "config.json"
-    gens = [int(g) for g in json.loads(data_config.read_text(encoding="utf-8"))["gens"].split(",")] if data_config.exists() else []
+    # 블록 동기 자료(make_winprob_data.py)의 선수 세대 목록. 실시간 자료(make_timed_data.py)의 설정에는 없다
+    gens_text = json.loads(data_config.read_text(encoding="utf-8")).get("gens", "") if data_config.exists() else ""
+    gens = [int(g) for g in gens_text.split(",") if g]
     results["val"] = evaluate("val", net, splits["val"], device, base, args)
     results["test"] = evaluate("test", net, splits["test"], device, base, args, pairing_masks(splits["test"], gens))
     if external is not None:

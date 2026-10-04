@@ -60,7 +60,8 @@ PERSONAS: dict[str, dict[str, str]] = {
 # 페르소나 파일 (TRAINING.md 9.9): p04 세대 10 의 원형 AI 넷. 세대 10 은 계획한 k = 4 임베딩 군집에서 원형 넷이 서로 다른
 # 군집에 드는 마지막 세대이고, 쓰지 않은 시드(970001~970100, a2 세대 52 상대 200판)로 다시 재어 확인했다.
 P04_GEN10 = [f"{ai}=runs/p04/models/value_{ai}_gen-010.onnx" for ai in ("attacker", "defender", "tspin", "combo")]
-WINPROB = "runs/wp01/winprob_wp01.onnx"
+# 승률 예측망: 실시간 판만으로 배운 wp02 (TRAINING.md 10.11). 블록 동기 판으로 배운 옛 모델은 runs/wp01/winprob_wp01.onnx
+WINPROB = "runs/wp02/winprob_wp02.onnx"
 
 
 def main() -> None:

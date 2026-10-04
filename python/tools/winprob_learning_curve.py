@@ -8,7 +8,7 @@
     scratch   실시간 N 판만으로 학습 (반복 횟수는 표본이 적을수록 늘린다, 검증 log loss 가 가장 낮은 반복을 쓴다)
     mixed     블록 동기 4만 판(wp01 자료) + 실시간 N 판으로 학습 (지금 계획한 방식)
 
-기준: 지금 게임에 쓰는 모델(wp01)을 그대로 잰 값, 늘 0.5. 검증은 언제나 실시간 검증 판(시드 끝자리 8)이다. 결과는
+기준: 비교 기준 모델(--base-run, 기본 wp01: 10-04 까지 게임에 쓴 모델)을 그대로 잰 값, 늘 0.5. 검증은 언제나 실시간 검증 판(시드 끝자리 8)이다. 결과는
 runs/<out>/curve.csv(한 줄이 한 번의 학습), curve.json, curve.log 이고, 이미 있는 줄은 건너뛰어 이어서 할 수 있다.
 """
 
@@ -38,7 +38,7 @@ FIELDS = ["mode", "games", "repeat", "train_samples", "epochs", "best_epoch", "l
 
 
 def files_of(run: str, pattern: str = "*/*.jsonl.gz") -> list[Path]:
-    return sorted((ROOT / "runs" / run / "data").glob(pattern))
+    return tw.record_files(ROOT / "runs" / run / "data", pattern)  # 끝까지 만든 묶음만
 
 
 def match_ids(d: wp.Data) -> np.ndarray:
@@ -87,12 +87,38 @@ def eval_precision(p: np.ndarray, d: wp.Data, sizes: list[int], reps: int) -> li
     return rows
 
 
+def paired_precision(p_new: np.ndarray, p_old: np.ndarray, d: wp.Data, sizes: list[int], reps: int) -> list[dict]:
+    """두 모델을 같은 시험 판 n 판으로 비교할 때: 판을 다시 뽑아 log loss 차이(새 - 옛)의 95% 범위와 새 모델이 더 낮게
+    나온 비율. 같은 판으로 재므로 한 모델의 범위(eval_precision)보다 좁을 수 있다."""
+    ids = match_ids(d)
+    inv = np.searchsorted(ids, d.match)
+    rng = np.random.default_rng(11)
+
+    def sample_ll(p: np.ndarray) -> np.ndarray:
+        pc = np.clip(p, 1e-7, 1 - 1e-7)
+        return -(d.y * np.log(pc) + (1 - d.y) * np.log(1 - pc))
+
+    gap = sample_ll(p_new) - sample_ll(p_old)
+    rows = []
+    for n in sizes:
+        if n > len(ids):
+            continue
+        diffs = np.empty(reps)
+        for i in range(reps):
+            w = np.bincount(np.searchsorted(ids, rng.choice(ids, size=n, replace=True)), minlength=len(ids))[inv]
+            diffs[i] = (w * gap).sum() / w.sum()
+        rows.append({"games": n, "diff_mean": float(diffs.mean()),
+                     "diff_95": [float(np.percentile(diffs, 2.5)), float(np.percentile(diffs, 97.5))],
+                     "new_better_share": float((diffs < 0).mean())})
+    return rows
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--timed-run", default="wpt01")
     p.add_argument("--timed-glob", default="*/*.jsonl.gz",
                    help="실시간 실행의 data/ 아래에서 읽을 기록 (예: 'chunk-0[01]?/*.jsonl.gz' 는 앞 2만 판)")
-    p.add_argument("--base-run", default="wp01", help="블록 동기 자료와 지금 모델(winprob_<run>.pt)이 있는 실행")
+    p.add_argument("--base-run", default="wp01", help="블록 동기 자료와 비교 기준 모델(winprob_<run>.pt)이 있는 실행. 기본 wp01 은 10-04 까지 게임에 쓴 모델")
     p.add_argument("--out", default="wplc01")
     p.add_argument("--sizes", default="250,500,1000,2000,4000,8000,16000", help="실시간 학습 판 수 (쉼표로)")
     p.add_argument("--repeats-small", type=int, default=3, help="2,000판 이하에서 판을 다시 뽑아 반복할 횟수")
@@ -119,12 +145,14 @@ def main() -> None:
         f"시험 판 {len(match_ids(t_test))} (시험 표본 {len(t_test):,}개)")
     base_train = None
     if "mixed" in args.modes:
-        base = tw.load_cached(ROOT / "runs" / args.base_run / "dataset.npz",
-                              sorted((ROOT / "runs" / args.base_run / "data").glob("chunk-*/w*.jsonl.gz")), log)
+        base = tw.load_cached(ROOT / "runs" / args.base_run / "dataset.npz", files_of(args.base_run, "chunk-*/w*.jsonl.gz"),
+                              log)
         base_train = base.split("train")
         log(f"[자료] 블록 동기 학습 판 {len(match_ids(base_train))} (표본 {len(base_train):,}개)")
 
-    results = {"settings": vars(args), "baselines": {}}
+    results = {"settings": vars(args), "baselines": {},
+               "data": {"train_games": int(len(match_ids(t_train))), "val_games": int(len(match_ids(t_val))),
+                        "test_games": int(len(match_ids(t_test))), "test_samples": int(len(t_test))}}
     # 기준 1: 지금 모델
     ckpt = ROOT / "runs" / args.base_run / f"winprob_{args.base_run}.pt"
     saved = torch.load(ckpt, map_location=device)
@@ -151,10 +179,12 @@ def main() -> None:
             csv.DictWriter(f, FIELDS).writeheader()
 
     sizes = [int(x) for x in args.sizes.split(",")]
+    train_games = len(match_ids(t_train))
+    largest = None  # 판 수가 가장 많은 실시간만(scratch) 모델의 시험 예측: 새 모델의 측정 정밀도를 직접 잰다
     for mode in args.modes.split(","):
         for n in sizes:
             for r in range(args.repeats_small if n <= 2000 else 1):
-                if (mode, n, r) in done:
+                if (mode, min(n, train_games), r) in done:  # CSV 에는 실제로 뽑힌 판 수가 적힌다
                     continue
                 sub = pick_games(t_train, n, seed=1000 * r + n).thin(args.stride)
                 train_d = sub if mode == "scratch" else wp.Data.concat([base_train, sub])
@@ -164,6 +194,8 @@ def main() -> None:
                 start = time.time()
                 net, history = tw.train(ns, train_d, t_val, device, log)
                 p_test = tw.predict(net, t_test, device)
+                if mode == "scratch" and r == 0 and (largest is None or n > largest[2]):
+                    largest = (len(match_ids(sub)), p_test, n)  # (실제 판 수, 시험 예측, 요청한 판 수)
                 row = {"mode": mode, "games": len(match_ids(sub)), "repeat": r, "train_samples": len(train_d),
                        "epochs": epochs, "best_epoch": min(history, key=lambda h: h["log_loss"])["epoch"],
                        **score(mode, p_test, t_test, args.bootstrap), "seconds": round(time.time() - start, 1)}
@@ -173,6 +205,32 @@ def main() -> None:
                 log(f"[곡선] {mode} {row['games']}판 #{r}: log loss {row['log_loss']:.4f} "
                     f"({row['ll_lo']:.4f}~{row['ll_hi']:.4f}), ECE {row['ece']:.4f}, 적중 {row['accuracy']:.3f}, "
                     f"{row['seconds']:.0f}초")
+    # 이어서 실행하면 이번에 학습한 모델이 없거나 더 작을 수 있다. 그때는 이전 curve.json 의 값을 그대로 둔다.
+    previous = {}
+    if (out / "curve.json").exists():
+        try:
+            previous = json.loads((out / "curve.json").read_text(encoding="utf-8"))
+        except ValueError:
+            previous = {}
+    previous_games = (previous.get("eval_precision_largest") or {}).get("train_games", -1)
+    if largest is not None and largest[0] < previous_games:
+        largest = None
+    if largest is None and previous_games >= 0:
+        results["eval_precision_largest"] = previous["eval_precision_largest"]
+        results["paired_vs_current"] = previous.get("paired_vs_current")
+        log(f"[정밀도·새 모델] 이전 실행에서 잰 {previous_games}판 모델의 값을 그대로 둔다")
+    elif largest is not None:
+        precision_sizes = [25, 50, 100, 200, 400, 800, 1600]
+        results["eval_precision_largest"] = {"train_games": largest[0],
+                                             "rows": eval_precision(largest[1], t_test, precision_sizes, 400)}
+        results["paired_vs_current"] = {"train_games": largest[0],
+                                        "rows": paired_precision(largest[1], p_cur, t_test, precision_sizes, 400)}
+        for row, pair in zip(results["eval_precision_largest"]["rows"], results["paired_vs_current"]["rows"]):
+            log(f"[정밀도·새 모델 {largest[0]}판] 시험 {row['games']}판: log loss ±{row['log_loss_95_halfwidth']:.4f}, "
+                f"ECE 평균 {row['ece_mean']:.4f} | 비교 기준과의 차이 {pair['diff_mean']:+.4f} "
+                f"(95% {pair['diff_95'][0]:+.4f}~{pair['diff_95'][1]:+.4f}), 새 모델이 나은 비율 {pair['new_better_share']:.3f}")
+    else:
+        log("[정밀도·새 모델] 이번 실행에서 학습한 실시간만 모델이 없어(이미 한 줄은 건너뜀) 재지 않았다")
     with open(csv_path, encoding="utf-8") as f:
         results["curve"] = list(csv.DictReader(f))
     (out / "curve.json").write_text(json.dumps(results, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")

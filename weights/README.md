@@ -6,12 +6,13 @@
 
 | 폴더 | 무엇 | 쓰는 곳 |
 |---|---|---|
-| `r01/checkpoints/gen-038.pt` | 단계 A 첫 학습 `r01`의 세대 38 (가치망) | `a2`의 시작점. 게임의 3단계(중급) 두뇌는 이 세대의 ONNX |
+| `r01/checkpoints/gen-038.pt` | 단계 A 첫 학습 `r01`의 세대 38 (가치망) | `a2`의 시작점. 게임의 3단계(상급) 두뇌는 이 세대의 ONNX |
 | `a2/checkpoints/gen-055.pt` | 단계 A 이어 학습 `a2`의 세대 55 | 페르소나 학습(`p04`)의 시작점. 게임의 4·5단계 두뇌는 같은 실행의 세대 52 ONNX |
 | `p04/checkpoints/gen-010.pt`, `gen-030.pt` | 페르소나 본 학습 `p04`(AI 12개, 임베딩 8차원)의 세대 10·30 | 게임의 페르소나 4개는 세대 10의 원형 AI (TRAINING.md 9.9) |
-| `wp01/winprob_wp01.pt` | 승률 예측망 `wp01` | 게임의 예측 승률 막대 (`models/winprob.onnx`) |
+| `wp02/winprob_wp02.pt` | 승률 예측망 `wp02` (실시간 판 84,000판으로 학습, 10-04) | 게임의 예측 승률 막대 (`models/winprob.onnx`, TRAINING.md 10.11) |
+| `wp01/winprob_wp01.pt` | 승률 예측망 `wp01` (블록 동기 AI 판 40,000판으로 학습) | 10-04까지 게임에 썼던 옛 모델. 비교용 |
 
-각 폴더의 `config.json`은 그 실행의 학습 설정이다(`--config`로 그대로 쓸 수 있다). `p04/personas.json`은 AI 12개의 설계 비율과 보상 가중치, `wp01/metrics.json`은 평가 결과다.
+각 폴더의 `config.json`은 그 실행의 학습 설정이다(`--config`로 그대로 쓸 수 있다). `p04/personas.json`은 AI 12개의 설계 비율과 보상 가중치, `wp01/metrics.json`과 `wp02/metrics.json`은 평가 결과다.
 
 ## 쓰는 법
 
