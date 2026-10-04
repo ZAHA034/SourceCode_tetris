@@ -30,7 +30,20 @@ public final class ScreenshotTool {
 	private ScreenshotTool() {
 	}
 
-	public static void main(String[] args) throws Exception {
+	public static void main(String[] args) {
+		int code = 1;
+		try {
+			run(args);
+			code = 0;
+		} catch (Throwable t) {
+			t.printStackTrace();
+		} finally {
+			// 패널의 다시 그리기 타이머가 AWT 스레드를 살려 두므로, 실패했을 때도 직접 끝내야 gradlew screenshot 이 멈추지 않는다
+			System.exit(code);
+		}
+	}
+
+	private static void run(String[] args) throws Exception {
 		System.setProperty("java.awt.headless", "true");
 		File out = new File(args.length > 0 ? args[0] : "build/screens");
 		out.mkdirs();
@@ -41,7 +54,7 @@ public final class ScreenshotTool {
 				save(menu, wh[0], wh[1], new File(out, "menu-" + wh[0] + ".png"));
 			}
 			if (catalog.personas().size() > 3) {
-				menu.select(1, 3); // 상급 (페르소나는 상급·고수에서만 고른다)
+				menu.select(1, 3); // 4단계 최상급 (페르소나는 4·5단계에서만 고른다)
 				menu.select(2, 3); // 페르소나 줄의 넷째 항목
 				save(menu, 1280, 720, new File(out, "menu-persona-1280.png"));
 			}
@@ -107,7 +120,6 @@ public final class ScreenshotTool {
 			solo.togglePause();
 			save(panel, 1280, 720, new File(out, "pause-1280.png"));
 		}
-		System.exit(0); // 패널의 다시 그리기 타이머가 AWT 스레드를 살려 두므로 직접 끝낸다
 	}
 
 	private static int maxHeight(GameModel g) {

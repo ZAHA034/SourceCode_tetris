@@ -33,7 +33,7 @@ import kr.ac.jbnu.se.tetris.core.SplitMix64;
 import kr.ac.jbnu.se.tetris.core.TimedMatch;
 
 /**
- * 승률 예측망의 실시간 자료 (docs/TRAINING.md 10.9): 게임의 AI(난이도 5단계, 상급·고수는 페르소나 포함)와 사람을 흉내 낸 AI를
+ * 승률 예측망의 실시간 자료 (docs/TRAINING.md 10.9): 게임의 AI(난이도 5단계, 4·5단계 최상급·불가능은 페르소나 포함)와 사람을 흉내 낸 AI를
  * 가상 시간 모드(RULES 12.3)로 두고 기록 {@code timed-1} 을 남긴다.
  * <p>
  * 사람 흉내: 난이도의 두뇌 하나에 생각 지연(150~1,500ms), 초당 입력(3~20), 고르기 온도(0~0.25)를 판마다 무작위로 준다.
@@ -145,7 +145,7 @@ public final class TimedDataMain {
 		List<AiCatalog.Difficulty> levels = catalog.difficulties();
 		List<AiCatalog.Persona> personas = catalog.personas();
 
-		// 게임 AI: 단계는 고르게, 상급·고수면 페르소나도 고르게(중립 포함)
+		// 게임 AI: 단계는 고르게, 4·5단계면 페르소나도 고르게(중립 포함)
 		AiCatalog.Difficulty level = levels.get(rng.nextInt(levels.size()));
 		AiCatalog.Persona persona = level.personas() ? personas.get(rng.nextInt(personas.size())) : personas.get(0);
 		// 사람 흉내: 두뇌 하나와 무작위 속도·온도

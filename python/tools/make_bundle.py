@@ -28,20 +28,23 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # [초안] 난이도 표 (TRAINING.md 11.1). 기준 AI 상대 승률(200판, runs/ladder01·02): 1단계 0.165(τ 0.2), 2단계 0.675,
 # 3단계 0.755, 4단계 0.900, 5단계 0.985.
+# 10-04: 사용자가 해 보고 어렵다고 해서 1~3단계의 조작 속도만 약 20% 늦췄다(두뇌·온도·중력 상한은 그대로, 4·5단계는 그대로).
+# PLAN 7장대로 느림은 생각 지연으로 만들고 초당 입력은 5 이상으로 둔다(1단계는 생각 지연만 늘림).
+# 바꾸기 전: 생각 지연 900/500/300ms, 초당 입력 5/8/12 (GAME.md 6.1, 6.4).
 LEVELS: list[dict] = [
-    {"id": 1, "name": "입문", "source": "runs/r01/models/value_ai00_gen-000.onnx", "file": "value_r01-g000.onnx",
-     "temperature": 0.2, "beam": 0, "think_ms": 900, "inputs_per_sec": 5, "gravity_cap": 2,
+    {"id": 1, "name": "초급", "source": "runs/r01/models/value_ai00_gen-000.onnx", "file": "value_r01-g000.onnx",
+     "temperature": 0.2, "beam": 0, "think_ms": 1450, "inputs_per_sec": 5, "gravity_cap": 2,
      "description": "처음 해 보는 분께 알맞은 느긋한 AI", "personas": False},
-    {"id": 2, "name": "초급", "source": "runs/r01/models/value_ai00_gen-010.onnx", "file": "value_r01-g010.onnx",
-     "temperature": 0.0, "beam": 0, "think_ms": 500, "inputs_per_sec": 8, "gravity_cap": 3,
+    {"id": 2, "name": "중급", "source": "runs/r01/models/value_ai00_gen-010.onnx", "file": "value_r01-g010.onnx",
+     "temperature": 0.0, "beam": 0, "think_ms": 700, "inputs_per_sec": 6, "gravity_cap": 3,
      "description": "기본기를 익히는 단계", "personas": False},
-    {"id": 3, "name": "중급", "source": "runs/r01/models/value_ai00_gen-038.onnx", "file": "value_r01-g038.onnx",
-     "temperature": 0.0, "beam": 0, "think_ms": 300, "inputs_per_sec": 12, "gravity_cap": 5,
+    {"id": 3, "name": "상급", "source": "runs/r01/models/value_ai00_gen-038.onnx", "file": "value_r01-g038.onnx",
+     "temperature": 0.0, "beam": 0, "think_ms": 400, "inputs_per_sec": 10, "gravity_cap": 5,
      "description": "꾸준히 줄을 지우는 AI", "personas": False},
-    {"id": 4, "name": "상급", "source": "runs/a2/models/value_ai00_gen-052.onnx", "file": "value_a2-g052.onnx",
+    {"id": 4, "name": "최상급", "source": "runs/a2/models/value_ai00_gen-052.onnx", "file": "value_a2-g052.onnx",
      "temperature": 0.0, "beam": 0, "think_ms": 180, "inputs_per_sec": 16, "gravity_cap": 8,
      "description": "빠르고 정확한 AI", "personas": True},
-    {"id": 5, "name": "고수", "source": "runs/a2/models/value_ai00_gen-052.onnx", "file": "value_a2-g052.onnx",
+    {"id": 5, "name": "불가능", "source": "runs/a2/models/value_ai00_gen-052.onnx", "file": "value_a2-g052.onnx",
      "temperature": 0.0, "beam": 8, "think_ms": 100, "inputs_per_sec": 25, "gravity_cap": 12,
      "description": "다음 블록까지 내다보는 가장 강한 AI", "personas": True},
 ]

@@ -65,7 +65,7 @@ final class MenuPanel extends JPanel {
 	MenuPanel(AiCatalog catalog, Consumer<GameSession.Settings> onStart) {
 		this.catalog = catalog;
 		this.onStart = onStart;
-		this.difficulty = Math.min(2, catalog.difficulties().size() - 1);
+		this.difficulty = Math.min(1, catalog.difficulties().size() - 1); // 처음 고른 단계는 2단계 '중급'
 		setPreferredSize(new Dimension(W, H));
 		setFocusable(true);
 		enableInputMethods(false);
@@ -161,9 +161,15 @@ final class MenuPanel extends JPanel {
 		}
 	}
 
-	/** 지금 난이도에서 페르소나를 고를 수 있는가 (상급·고수만, GAME.md 6.2). */
+	/** 지금 난이도에서 페르소나를 고를 수 있는가 (4·5단계만, GAME.md 6.2). */
 	private boolean personasOpen() {
 		return catalog.difficulties().get(difficulty).personas();
+	}
+
+	/** 페르소나를 고를 수 있는 단계 이름 ("최상급·불가능"). 모델 묶음의 {@code "personas": true} 를 따른다. */
+	private String personaLevels() {
+		return catalog.difficulties().stream().filter(AiCatalog.Difficulty::personas).map(AiCatalog.Difficulty::name)
+				.collect(java.util.stream.Collectors.joining("·"));
 	}
 
 	/** 실제로 쓸 페르소나: 고를 수 없는 단계면 중립(첫 항목). */
@@ -361,9 +367,9 @@ final class MenuPanel extends JPanel {
 			AiCatalog.Persona p = ps.get(persona);
 			g.setColor(Theme.TEXT_DIM);
 			g.drawString(p.description().isEmpty() ? " " : p.description(), x, py + 78);
-		} else if (ps.size() > 1) {
+		} else if (ps.size() > 1 && !personaLevels().isEmpty()) {
 			g.setColor(Theme.TEXT_FAINT);
-			g.drawString("페르소나는 상급·고수에서 고를 수 있어요", x, py + 78);
+			g.drawString("페르소나는 " + personaLevels() + "에서 고를 수 있어요", x, py + 78);
 		}
 	}
 

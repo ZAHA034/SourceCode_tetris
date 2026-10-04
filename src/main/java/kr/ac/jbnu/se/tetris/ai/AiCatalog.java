@@ -34,7 +34,7 @@ public final class AiCatalog implements AutoCloseable {
 	 * @param beam         2수 탐색의 beam, 0 이면 1수만 본다
 	 * @param gravityCapG  중력 상한 g (초당 칸 수 × 1000)
 	 * @param description  메뉴에 보이는 짧은 한 줄 설명, 없으면 빈 문자열
-	 * @param personas     이 단계에서 페르소나를 고를 수 있는가 (상급·고수만, GAME.md 6.2)
+	 * @param personas     이 단계에서 페르소나를 고를 수 있는가 (4·5단계 최상급·불가능만, GAME.md 6.2)
 	 */
 	public record Difficulty(int id, String name, String model, double temperature, int beam, int thinkMs,
 			double inputsPerSec, int gravityCapG, String description, boolean personas) {
@@ -51,13 +51,14 @@ public final class AiCatalog implements AutoCloseable {
 	public record Choice(Brain brain, String label, String fallback) {
 	}
 
-	// PLAN 7장의 조작 속도와 중력 상한. 모델이 없을 때의 기본값이다(두뇌는 모두 기준 AI).
+	// 모델 묶음과 같은 조작 속도와 중력 상한(GAME.md 6.1). 모델이 없을 때의 기본값이다(두뇌는 모두 기준 AI).
+	// 1~3단계는 10-04 에 PLAN 7장보다 약 20% 늦췄다(900/500/300ms, 초당 5/8/12 에서).
 	private static final List<Difficulty> DEFAULT_DIFFICULTIES = List.of(
-			new Difficulty(1, "입문", BASELINE, 0.2, 0, 900, 5, 2000, "처음 해 보는 분께 알맞은 느긋한 AI", false),
-			new Difficulty(2, "초급", BASELINE, 0.1, 0, 500, 8, 3000, "기본기를 익히는 단계", false),
-			new Difficulty(3, "중급", BASELINE, 0.0, 0, 300, 12, 5000, "꾸준히 줄을 지우는 AI", false),
-			new Difficulty(4, "상급", BASELINE, 0.0, 0, 180, 16, 8000, "빠르고 정확한 AI", false),
-			new Difficulty(5, "고수", BASELINE, 0.0, 8, 100, 25, 12000, "다음 블록까지 내다보는 가장 강한 AI", false));
+			new Difficulty(1, "초급", BASELINE, 0.2, 0, 1450, 5, 2000, "처음 해 보는 분께 알맞은 느긋한 AI", false),
+			new Difficulty(2, "중급", BASELINE, 0.1, 0, 700, 6, 3000, "기본기를 익히는 단계", false),
+			new Difficulty(3, "상급", BASELINE, 0.0, 0, 400, 10, 5000, "꾸준히 줄을 지우는 AI", false),
+			new Difficulty(4, "최상급", BASELINE, 0.0, 0, 180, 16, 8000, "빠르고 정확한 AI", false),
+			new Difficulty(5, "불가능", BASELINE, 0.0, 8, 100, 25, 12000, "다음 블록까지 내다보는 가장 강한 AI", false));
 
 	private final Path dir;
 	private final List<Difficulty> difficulties;
