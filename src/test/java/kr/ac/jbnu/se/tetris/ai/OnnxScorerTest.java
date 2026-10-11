@@ -92,6 +92,42 @@ class OnnxScorerTest {
 		}
 	}
 
+	/**
+	 * 게임은 모델 하나에 연산 스레드를 여럿 쓴다({@link AiCatalog#GAME_THREADS}, PC 마다 1~4). 점수가 스레드 수와 상관없이
+	 * 비트 단위로 같아야 같은 시드·입력의 판이 어느 PC 에서나, 학습 대전(스레드 1)과도 같다. 저장소의 실제 가치망으로 본다
+	 * (없으면 건너뜀).
+	 */
+	@Test
+	void scoresDoNotDependOnTheNumberOfThreads() throws OrtException {
+		Path model = Path.of("models", "value_a2-g052.onnx");
+		assumeTrue(java.nio.file.Files.isRegularFile(model), "models/ 에 가치망이 없어 건너뜀");
+		// 기준 AI 로 한 판을 두며 블록마다 모든 후보의 애프터스테이트를 모은다 (2수 탐색의 큰 묶음과 비슷한 크기)
+		kr.ac.jbnu.se.tetris.core.GameModel g = new kr.ac.jbnu.se.tetris.core.GameModel(42, 1,
+				kr.ac.jbnu.se.tetris.core.GameModel.Scheduler.S_MIX);
+		Brain baseline = new Brain(new BaselineScorer(), 0, null, Chooser.rng(42, 1));
+		List<Afterstate> states = new java.util.ArrayList<>();
+		for (int k = 0; k < 40 && !g.isOver(); k++) {
+			var all = g.placements();
+			AfterstateBuilder.Context ctx = AfterstateBuilder.contextOf(g);
+			for (var p : all.values()) {
+				Afterstate a = AfterstateBuilder.build(g.grid(), p, ctx);
+				if (a != null) {
+					states.add(a);
+				}
+			}
+			g.apply(baseline.decide(g, all, Opponent.NONE).placement());
+		}
+		Opponent view = new Opponent(g.grid(), 3, 1, true, PieceType.T);
+		try (OnnxScorer one = OnnxScorer.load(model, 1); OnnxScorer four = OnnxScorer.load(model, 4)) {
+			double[] a = one.score(states, view);
+			double[] b = four.score(states, view);
+			assertTrue(states.size() > 1000, "묶음 크기 " + states.size());
+			for (int i = 0; i < a.length; i++) {
+				assertEquals(Double.doubleToLongBits(a[i]), Double.doubleToLongBits(b[i]), "후보 " + i);
+			}
+		}
+	}
+
 	@Test
 	void opponentChangesScore() throws OrtException {
 		// 상대 입력이 실제로 모델에 들어가는지. make_test_model.py 의 상대 특징 가중치는 (i - 4) * 0.03 이라

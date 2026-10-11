@@ -62,7 +62,10 @@ public final class GameModel {
 		}
 	}
 
-	/** 고정 한 번의 결과. */
+	/**
+	 * 고정 한 번의 결과. 규칙 결과(줄, 공격, 상쇄, 가비지, 패배)와 함께 화면 효과용 자리 정보(놓은 칸, 지운 줄과 그 칸 값)를
+	 * 담는다. 자리 정보는 규칙에 쓰지 않는다.
+	 */
 	public static final class LockResult {
 		private final Spin spin;
 		private final int lines;
@@ -71,15 +74,18 @@ public final class GameModel {
 		private final int sent;
 		private final int garbageRisen;
 		private final Topout topout;
+		private final Locking.Outcome outcome;
 
-		LockResult(Spin spin, int lines, boolean perfectClear, int attack, int sent, int garbageRisen, Topout topout) {
-			this.spin = spin;
+		LockResult(Locking.Outcome outcome, int lines, boolean perfectClear, int attack, int sent, int garbageRisen,
+				Topout topout) {
+			this.spin = outcome.spin();
 			this.lines = lines;
 			this.perfectClear = perfectClear;
 			this.attack = attack;
 			this.sent = sent;
 			this.garbageRisen = garbageRisen;
 			this.topout = topout;
+			this.outcome = outcome;
 		}
 
 		public Spin spin() {
@@ -112,6 +118,29 @@ public final class GameModel {
 		/** 이 고정으로 게임이 끝났으면 그 종류, 아니면 NONE. */
 		public Topout topout() {
 			return topout;
+		}
+
+		/** 고정한 블록의 종류 (칸 값은 {@code type().code()}). 화면 효과용. */
+		public PieceType type() {
+			return outcome.type();
+		}
+
+		/**
+		 * 고정한 칸 4개 {행, 열}의 복사본. 보드 행 좌표이고(0 = 맨 위 숨김 행), 줄을 지우거나 가비지가 오르기 전의 자리다.
+		 * 화면 효과용.
+		 */
+		public int[][] placedCells() {
+			return outcome.placedCells();
+		}
+
+		/** 지운 줄의 행 번호 (지우기 전의 보드 행, 오름차순). 지운 줄이 없으면 빈 배열. 길이는 {@link #lines()}. */
+		public int[] clearedRows() {
+			return lines == 0 ? new int[0] : outcome.clearedRows();
+		}
+
+		/** 지운 줄마다 지우기 직전의 칸 값 {@code [줄][열]} ({@link #clearedRows()} 와 같은 차례). 지운 줄이 없으면 빈 배열. */
+		public int[][] clearedCodes() {
+			return lines == 0 ? new int[0][] : outcome.clearedCodes();
 		}
 	}
 
@@ -279,7 +308,7 @@ public final class GameModel {
 		Locking.Outcome out = Locking.lock(grid, s); // 1~5단계
 		if (out.lockOut()) {
 			topout = Topout.LOCK_OUT;
-			return new LockResult(out.spin(), 0, false, 0, 0, 0, topout);
+			return new LockResult(out, 0, false, 0, 0, 0, topout);
 		}
 		Attack a = Attack.compute(combo, b2b, out.lines(), out.spin(), out.perfectClear()); // 6단계
 		combo = a.combo();
@@ -295,7 +324,7 @@ public final class GameModel {
 			int before = garbage.totalLines();
 			if (garbage.rise(grid)) {
 				topout = Topout.GARBAGE_OUT;
-				return new LockResult(out.spin(), 0, false, a.attack(), sent, 0, topout);
+				return new LockResult(out, 0, false, a.attack(), sent, 0, topout);
 			}
 			risen = before - garbage.totalLines();
 		}
@@ -304,7 +333,7 @@ public final class GameModel {
 		}
 		holdUsed = false; // 9단계
 		spawn(bag.next());
-		return new LockResult(out.spin(), out.lines(), out.perfectClear(), a.attack(), sent, risen, topout);
+		return new LockResult(out, out.lines(), out.perfectClear(), a.attack(), sent, risen, topout);
 	}
 
 	/** 상대가 보낸 공격 하나를 받는다 (RULES 10.2). 송신량 0 은 무시된다. */

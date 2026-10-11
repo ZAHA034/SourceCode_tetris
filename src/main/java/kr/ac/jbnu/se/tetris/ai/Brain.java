@@ -76,6 +76,19 @@ public final class Brain {
 		return scorer;
 	}
 
+	/** 고르기 온도 τ. 0 이면 고르기 난수를 쓰지 않는다. */
+	public double temperature() {
+		return temperature;
+	}
+
+	/**
+	 * 점수 매기기만 바꾼 두뇌. 온도와 탐색은 그대로이고 고르기 난수는 같은 객체를 이어 쓴다. 게임 도중 모델이 오류를 내면
+	 * 기준 AI 로 바꿀 때 쓴다({@link AiController}).
+	 */
+	public Brain withScorer(PlacementScorer other) {
+		return new Brain(other, temperature, search, rng);
+	}
+
 	/**
 	 * 후보를 정규화 키의 사전 순으로 늘어놓고(동점 처리, TRAINING.md 6장) 락 아웃이 아닌 것에만 점수를 매겨 고른다.
 	 * 탐색을 쓰면 펼친 후보 중에서 탐색 값으로 고르고, 순위도 그 안에서 센다(TRAINING.md 6.2).

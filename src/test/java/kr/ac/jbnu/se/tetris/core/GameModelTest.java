@@ -1,5 +1,6 @@
 package kr.ac.jbnu.se.tetris.core;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -141,5 +142,63 @@ class GameModelTest {
 		assertThrows(IllegalArgumentException.class, () -> g.apply(foreign));
 		assertThrows(IllegalArgumentException.class, () -> g.applyKey("h0|none|0,0;0,1;0,2;0,3"));
 		assertFalse(g.isOver());
+	}
+
+	// ------------------------------------------------------------------ 화면 효과용 자리 정보 (규칙에는 쓰지 않는다)
+
+	@Test
+	void lockResultTellsWhereThePieceWentAndWhichRowsWereCleared() {
+		GameModel g = tetrisReady();
+		GameModel.LockResult r = g.applyKey(I_IN_WELL);
+		assertEquals(PieceType.I, r.type());
+		assertArrayEquals(new int[][] { { 20, 9 }, { 21, 9 }, { 22, 9 }, { 23, 9 } }, r.placedCells(),
+				"놓은 칸은 줄을 지우기 전의 자리");
+		assertArrayEquals(new int[] { 20, 21, 22, 23 }, r.clearedRows(), "지운 줄은 지우기 전의 행, 오름차순");
+		int[][] codes = r.clearedCodes();
+		assertEquals(4, codes.length);
+		for (int[] row : codes) {
+			assertEquals(10, row.length);
+			for (int c = 0; c < 9; c++) {
+				assertEquals(Grid.GARBAGE, row[c]);
+			}
+			assertEquals(PieceType.I.code(), row[9], "지우기 직전의 칸 값: 막 놓은 I 도 들어 있다");
+		}
+		r.clearedRows()[0] = 99; // 돌려준 배열을 바꿔도 결과는 그대로다
+		r.placedCells()[0][0] = 99;
+		assertEquals(20, r.clearedRows()[0]);
+		assertEquals(20, r.placedCells()[0][0]);
+	}
+
+	@Test
+	void aLockWithoutClearsHasNoClearedRows() {
+		GameModel g = new GameModel(0, 1, GameModel.Scheduler.NONE);
+		GameModel.LockResult r = g.apply(lowest(g));
+		assertEquals(0, r.lines());
+		assertEquals(0, r.clearedRows().length);
+		assertEquals(0, r.clearedCodes().length);
+		assertEquals(4, r.placedCells().length);
+		for (int[] cell : r.placedCells()) {
+			assertEquals(PieceType.I.code(), g.cell(cell[0], cell[1]), "줄을 지우지 않았으면 놓은 칸이 그대로 보드에 있다");
+		}
+	}
+
+	@Test
+	void clearedRowsAlwaysMatchTheLineCount() {
+		// 방해 줄이 섞인 긴 판: 지운 줄 목록은 언제나 지운 줄 수만큼이고, 같은 선택이면 두 판의 결과가 같다
+		GameModel a = new GameModel(4242, 1, GameModel.Scheduler.S_MIX);
+		GameModel b = new GameModel(4242, 1, GameModel.Scheduler.S_MIX);
+		int clears = 0;
+		for (int i = 0; i < 60 && !a.isOver(); i++) {
+			Placement p = lowest(a);
+			GameModel.LockResult ra = a.apply(p);
+			GameModel.LockResult rb = b.applyKey(p.key());
+			assertEquals(ra.lines(), rb.lines());
+			assertEquals(ra.attack(), rb.attack());
+			assertEquals(ra.garbageRisen(), rb.garbageRisen());
+			assertEquals(ra.lines(), ra.clearedRows().length, "지운 줄 수와 지운 줄 목록이 같다");
+			clears += ra.lines() > 0 ? 1 : 0;
+			assertTrue(a.grid().sameOccupancy(b.grid()));
+		}
+		assertTrue(clears > 0, "줄을 지우는 고정이 한 번은 있었다");
 	}
 }

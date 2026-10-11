@@ -85,8 +85,10 @@ public final class OnnxScorer implements PlacementScorer {
 
 	/**
 	 * @param intraOpThreads 한 번의 실행에 쓸 연산 스레드 수. 0 이면 ONNX Runtime 기본값. 여러 판을 스레드마다 나눠
-	 *                       돌릴 때는 1 로 둬야 코어를 서로 빼앗지 않는다(TRAINING.md 6장). 같은 객체를 여러 스레드가
-	 *                       함께 써도 된다
+	 *                       돌릴 때는 1 로 둬야 코어를 서로 빼앗지 않는다(TRAINING.md 6장). 2 이상이면 연산 스레드가
+	 *                       일이 없을 때 바쁘게 기다리지 않게 한다(게임처럼 가끔 부를 때 CPU 를 태우지 않는다. 10-04 측정:
+	 *                       속도는 거의 같고 CPU 사용은 절반 이하). 스레드 수가 달라도 점수는 비트 단위로 같다. 같은 객체를
+	 *                       여러 스레드가 함께 써도 된다
 	 * @see #load(Path)
 	 */
 	public static OnnxScorer load(Path model, int intraOpThreads) throws OrtException {
@@ -100,6 +102,9 @@ public final class OnnxScorer implements PlacementScorer {
 		try (OrtSession.SessionOptions options = new OrtSession.SessionOptions()) {
 			if (intraOpThreads > 0) {
 				options.setIntraOpNumThreads(intraOpThreads);
+			}
+			if (intraOpThreads > 1) {
+				options.addConfigEntry("session.intra_op.allow_spinning", "0");
 			}
 			session = env.createSession(model.toString(), options);
 		}

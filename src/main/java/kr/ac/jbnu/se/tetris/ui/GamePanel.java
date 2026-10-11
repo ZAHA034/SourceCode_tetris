@@ -1,86 +1,109 @@
 package kr.ac.jbnu.se.tetris.ui;
 
-import java.awt.AlphaComposite;
-import java.awt.BasicStroke;
 import java.awt.Color;
-import java.awt.Composite;
 import java.awt.Dimension;
 import java.awt.FontMetrics;
-import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
-import java.awt.Shape;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
-import java.awt.geom.Arc2D;
-import java.awt.geom.Ellipse2D;
-import java.awt.geom.Line2D;
-import java.awt.geom.Path2D;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.geom.Rectangle2D;
-import java.awt.geom.RoundRectangle2D;
 import java.util.List;
 import java.util.Locale;
 
 import javax.swing.JPanel;
 import javax.swing.Timer;
 
+import kr.ac.jbnu.se.tetris.audio.CountdownSounds;
+import kr.ac.jbnu.se.tetris.audio.Sfx;
+import kr.ac.jbnu.se.tetris.audio.SoundCues;
 import kr.ac.jbnu.se.tetris.core.GameModel;
 import kr.ac.jbnu.se.tetris.core.Grid;
 import kr.ac.jbnu.se.tetris.core.PieceState;
 import kr.ac.jbnu.se.tetris.core.PieceType;
-import kr.ac.jbnu.se.tetris.core.Spin;
 import kr.ac.jbnu.se.tetris.core.TimedMatch;
 import kr.ac.jbnu.se.tetris.core.TimedPlayer;
+import kr.ac.jbnu.se.tetris.settings.KeyAction;
+import kr.ac.jbnu.se.tetris.settings.KeyNames;
 
 /**
- * 대전 화면 (docs/GAME.md 7장): 보드, 고스트, 홀드, 미리보기 5개, 받을 가비지 막대, 콤보·B2B, 통계, 예측 승률 막대와 흐름,
- * 카운트다운, 결과. 그리기는 화면 스레드에서 {@link GameSession#lock} 을 잡고 한다. 움직임(큰 동작 표시, 위험 깜빡임)은 판의
- * 시계로 계산하므로 같은 판이면 언제나 같은 그림이 나온다. 키는 {@link HumanInput} 으로 넘긴다.
+ * 대전 화면 (docs/GAME.md 7장, runs/quality/SPEC.md V2·V4~V12): 사람 대 AI 와 혼자 연습. 보드, 고스트, 홀드, 미리보기 5개, 받을
+ * 방해 줄 막대, 콤보·B2B, 통계, 예측 승률 막대와 흐름, 동작 글자, 카운트다운과 GO!, K.O., 결과 카드, 일시정지. 판 도중 AI 가 기준
+ * AI 로 바뀌면 이름 옆 꼬리표와 아래 알림으로 알리고, 판이 오류로 멈추면 오류 카드를 띄운다. 사람 대 AI 를 멈춘 동안에는 두
+ * 보드를 가린다. 창이 포커스를 잃으면(다른 창, 최소화) 창({@link TetrisApp})이 판을 멈춘다({@link GameSession#autoPause()}).
+ * <p>
+ * <b>그리기.</b> 화면 스레드에서 {@link GameSession#lock} 을 잡고 한다(진행 스레드는 판을 바꾸는 순간에만 잠그므로 오래 기다리지
+ * 않는다). 보드 묶음은 {@link BattleBoard}, 효과는 {@link BattleFx}, 막대는 {@link BattleMeter}, 동작 글자는 {@link BattleLog}, 위
+ * 띠와 이름표는 {@link BattleHud}, 덮개는 {@link BattleOverlay}, 결과 카드는 {@link BattleResult} 가 그린다. 효과는 판의 상태를
+ * 읽기만 하고 판의 시계(끝난 뒤에는 세션 시계)와 상태 없는 난수로 계산하므로, 같은 판이면 언제나 같은 그림이 나온다. 효과 세기,
+ * 화면 흔들림, 번쩍임 줄이기, 고스트, 색약 색상, 블록 무늬는 판을 시작할 때의 사용자 설정을 따른다({@link BattleStyle}).
+ * <p>
+ * <b>키.</b> 판의 {@link HumanInput} 이 사용자 설정의 키 묶음으로 동작으로 바꾼다(자동 반복 무시). 블록 조작은 HumanInput 으로,
+ * 일시정지·메뉴·결과 카드의 고르기는 여기서 처리한다. 카운트다운과 일시정지 동안 누른 조작은 버리고, 그동안 누르고 있던 이동은 블록
+ * 조작을 다시 받기 시작하는 순간 넘긴다({@link HumanInput#resumeHeld()}). 결과 카드는 이동 키로 고르고 다시 하기 키로 정하며,
+ * 마우스로 눌러도 된다.
+ * <p>
+ * <b>소리</b> ({@link BattleSounds}): 일시정지·계속, 카운트다운, 사람 보드가 위험할 때의 심장 소리(설정이 켜져 있을 때), 기권
+ * 확인, 결과 카드의 고르기와 떠나기. 판의 진행 소리는 {@link GameSession} 이 낸다.
  */
 final class GamePanel extends JPanel {
 
 	private static final long serialVersionUID = 1L;
 
-	/** 화면에서 할 일 (TetrisApp 이 정한다). */
+	/** 화면에서 할 일 (TetrisApp 이 정한다). 모래 화면도 같이 쓴다. */
 	interface Actions {
-		void restart();
+		/**
+		 * 한 판 더. {@code sameSeed} 면 같은 시드·같은 설정으로("같은 판 다시"), 아니면 같은 설정에 새 시드로("다시 하기").
+		 */
+		void restart(boolean sameSeed);
 
+		/** 메뉴로. 진행 중인 판은 창이 기권으로 끝낸다({@link GameSession#forfeit()}). */
 		void menu();
 	}
 
-	private static final int VISIBLE_TOP = Grid.HIDDEN_ROWS;
-	private static final int ROWS = Grid.HEIGHT - Grid.HIDDEN_ROWS;
+	private static final int ROWS = BattleGeo.ROWS;
 	/** 플레이어 하나의 너비 (칸): 홀드 4.4 + 막대 자리 1.4 + 보드 10 + 0.6 + 미리보기 4.4. */
 	private static final double PLAYER_W = 20.8;
 	private static final double GAP_W = 3.4;
 	/** 위: 시계·중력·승률 3.4 칸 + 이름 0.5 칸 + 숨김 영역 2.3 칸. 아래: 통계 3.2 칸. */
 	private static final double TOP_H = 6.2;
 	private static final double BOTTOM_H = 3.2;
-	/** 이 높이(칸) 이상 쌓이면 보드 테두리가 빨갛게 깜빡인다. */
+	/** 이 높이(칸) 이상 쌓이면 보드 테두리가 빨갛게 숨 쉰다. */
 	private static final int DANGER_HEIGHT = 15;
+	/** 대전에서 Esc 를 한 번 누른 뒤 이 안에 한 번 더 누르면 기권 (ns). */
+	private static final long ESC_WINDOW_NS = 2_000_000_000L;
+	/** 일시정지 카드가 나타나는 시간과 사라지는 시간 (ms, SPEC V11). */
+	static final int PAUSE_IN_MS = 200;
+	static final int PAUSE_OUT_MS = 150;
 
 	private final transient Actions actions;
+	private final transient BattleSounds sounds;
+	private final transient CountdownSounds countdownSounds = new CountdownSounds();
+	private final transient BattleHud hud = new BattleHud();
 	private transient GameSession session;
-	private long escAt; // 대전에서 Esc 를 처음 누른 시각 (기권 확인). 0 이면 누르지 않음
-	private transient GameSession shownFor; // 아래 두 값이 어느 판의 것인가
-	private double shownP = Double.NaN; // 화면에 보이는 예측 승률 (실제 값을 부드럽게 따라간다)
-	private long shownAt;
-
-	/** 플레이어 한 명의 화면 자리 (칸 크기 c 기준). */
-	private record Geo(int x0, int top, int c, int boardX, int boardW, int boardH, int meterX, int meterW, int nextX,
-			int cardW) {
-		static Geo of(int x0, int top, int c) {
-			int boardX = x0 + (int) Math.round(5.8 * c);
-			return new Geo(x0, top, c, boardX, Grid.WIDTH * c, ROWS * c, boardX - (int) Math.round(0.95 * c),
-					(int) Math.round(0.55 * c), boardX + Grid.WIDTH * c + (int) Math.round(0.6 * c),
-					(int) Math.round(4.4 * c));
-		}
-	}
+	private transient BattleStyle style;
+	private boolean escArmed; // 대전에서 Esc 를 한 번 눌렀다 (기권 확인)
+	private long escAtNanos; // 그때의 세션 시계
+	private boolean accepting; // 지난번에 본 "블록 조작을 받는 중" (카운트다운이 끝나는 순간을 알아챈다)
+	private boolean pausedSeen; // 지난번에 본 일시정지 상태와 그것이 바뀐 세션 시계 (카드의 움직임)
+	private long pauseFlipNanos;
+	private int choice = BattleResult.RETRY; // 결과 카드에서 고른 단추
+	private final Rectangle2D.Double[] choiceHits = new Rectangle2D.Double[BattleResult.CHOICES.length];
+	private boolean choicesShown; // 결과 카드의 단추가 지금 화면에 있다 (마우스)
+	private final double[] meterTop = new double[2]; // 보드마다 받을 줄 막대의 보이는 맨 위 (날아오는 "+N" 이 닿을 곳)
 
 	GamePanel(Actions actions) {
+		this(actions, BattleSounds.engine());
+	}
+
+	/** 소리를 바꿔 넣는다 (시험은 요청을 적어 두는 것을 넘긴다). */
+	GamePanel(Actions actions, BattleSounds sounds) {
 		this.actions = actions;
+		this.sounds = sounds;
 		setFocusable(true);
 		setFocusTraversalKeysEnabled(false);
 		enableInputMethods(false); // 한/영이 '한'이어도 Z·X·C·P 가 입력기에 먹히지 않게
@@ -88,103 +111,248 @@ final class GamePanel extends JPanel {
 		addKeyListener(new KeyAdapter() {
 			@Override
 			public void keyPressed(KeyEvent e) {
-				onKey(e, true);
+				onKey(e.getKeyCode(), true);
 			}
 
 			@Override
 			public void keyReleased(KeyEvent e) {
-				onKey(e, false);
+				onKey(e.getKeyCode(), false);
 			}
 		});
+		MouseAdapter mouse = new MouseAdapter() {
+			@Override
+			public void mouseMoved(MouseEvent e) {
+				hover(e.getX(), e.getY());
+			}
+
+			@Override
+			public void mousePressed(MouseEvent e) {
+				if (e.getButton() == MouseEvent.BUTTON1) {
+					click(e.getX(), e.getY());
+				}
+			}
+		};
+		addMouseListener(mouse);
+		addMouseMotionListener(mouse);
 		addFocusListener(new FocusAdapter() {
 			@Override
 			public void focusLost(FocusEvent e) {
-				if (session != null) {
-					session.human.reset();
+				GameSession s = session;
+				if (s != null) {
+					s.human.releaseAll(); // 저절로 멈추는 것은 창(TetrisApp)이 정한다: F11 전환으로 창을 다시 만들 때는 멈추지 않게
 				}
 			}
 		});
-		new Timer(15, e -> repaint()).start();
+		new Timer(15, e -> {
+			if (isShowing()) { // 보이지 않는 패널(시험, 화면 확인 도구)은 부른 쪽이 직접 넘긴다
+				handOff();
+			}
+			repaint();
+		}).start();
 	}
 
 	void setSession(GameSession s) {
 		this.session = s;
-		this.escAt = 0;
+		this.style = s == null ? null : BattleStyle.of(s);
+		this.escArmed = false;
+		this.accepting = false;
+		this.choice = BattleResult.RETRY;
+		this.choicesShown = false;
+		countdownSounds.reset();
+		if (s != null) {
+			pausedSeen = s.paused();
+			pauseFlipNanos = s.clockNanos() - 10_000_000_000L; // 이미 멈춘 판이면 카드를 다 보인다
+		}
 		repaint();
 	}
 
-	// ------------------------------------------------------------------ 키
+	/**
+	 * 블록 조작을 다시 받기 시작하는 순간(시작 카운트다운이 끝남, 일시정지를 푼 뒤의 카운트다운이 끝남)에 누르고 있던 이동을
+	 * 넘긴다. 15ms 다시 그리기 타이머가 부른다(화면 스레드). 시험은 직접 부른다.
+	 */
+	void handOff() {
+		GameSession s = session;
+		boolean now = s != null && accepts(s);
+		if (now && !accepting) {
+			s.human.resumeHeld();
+		}
+		accepting = now;
+	}
 
-	private void onKey(KeyEvent e, boolean down) {
+	/** 지금 블록 조작을 받는가: 멈춤도, 카운트다운도, 끝난 판도 아니다. */
+	private static boolean accepts(GameSession s) {
+		return !s.paused() && !s.over() && s.countdown() == 0;
+	}
+
+	// ------------------------------------------------------------------ 키와 마우스
+
+	/** 키 하나 (화면 스레드). 시험은 직접 부른다. */
+	void onKey(int code, boolean down) {
 		GameSession s = session;
 		if (s == null) {
 			return;
 		}
-		int code = e.getKeyCode();
-		if (down && s.match.isOver()) {
-			if (code == KeyEvent.VK_ENTER || code == KeyEvent.VK_R) {
-				actions.restart();
-			} else if (code == KeyEvent.VK_ESCAPE) {
-				actions.menu();
+		KeyAction a = down ? s.human.keyPressed(code) : s.human.keyReleased(code);
+		if (a == null) {
+			return; // 자동 반복, 묶이지 않은 키, 같은 동작의 다른 키
+		}
+		if (s.over()) { // 끝났거나 오류로 멈춘 판
+			if (down) {
+				resultKey(s, a);
 			}
 			return;
 		}
-		if (down && code == KeyEvent.VK_ESCAPE) {
-			// 혼자 연습은 바로 메뉴로, 대전은 2초 안에 한 번 더 누르면 기권하고 메뉴로 (GAME.md 4장)
-			long now = System.currentTimeMillis();
-			if (!s.settings.versusAi() || escPending(now)) {
-				escAt = 0;
+		if (down && a == KeyAction.MENU) {
+			// 사람 대 AI 는 2초 안에 한 번 더 누르면 기권하고 메뉴로. 혼자 연습과 멈춘 판은 바로 메뉴로 (GAME.md 4장)
+			if (!s.settings.versusAi() || s.paused() || escPending(s)) {
+				escArmed = false;
+				sounds.leave(Sfx.MENU_BACK);
 				actions.menu();
 			} else {
-				escAt = now;
+				escArmed = true;
+				escAtNanos = s.clockNanos();
+				sounds.play(Sfx.DENY);
 			}
 			return;
 		}
-		if (down && code == KeyEvent.VK_P) {
+		if (down && a == KeyAction.PAUSE) {
+			boolean was = s.paused();
 			s.togglePause();
+			if (s.paused() != was) {
+				sounds.play(s.paused() ? Sfx.PAUSE : Sfx.RESUME);
+				pausedSeen = s.paused();
+				pauseFlipNanos = s.clockNanos();
+			}
 			return;
 		}
-		if (down && s.countdown() > 0) {
-			return; // 카운트다운 동안 누른 키는 버린다(시작하자마자 한꺼번에 실행되지 않게)
-		}
-		HumanInput.Key k = key(code);
+		HumanInput.Key k = HumanInput.keyOf(a);
 		if (k == null) {
+			return; // 다시 하기·전체 화면은 판 도중에 쓰지 않는다
+		}
+		if (!down) {
+			s.human.release(k);
+		} else if (accepts(s)) {
+			s.human.press(k); // 멈춘 동안과 카운트다운 동안 누른 키는 버린다(누르고 있으면 다시 받을 때 넘긴다, handOff)
+		}
+	}
+
+	/** 끝난 판의 키: 오류 카드는 다시 하기·메뉴로, 결과 카드는 고르기(이동 키)·정하기(다시 하기 키)·메뉴로. */
+	private void resultKey(GameSession s, KeyAction a) {
+		if (s.failure() != null) {
+			if (a == KeyAction.RETRY) {
+				choose(BattleResult.RETRY);
+			} else if (a == KeyAction.MENU) {
+				choose(BattleResult.MENU);
+			}
 			return;
 		}
-		if (down) {
-			s.human.press(k);
-		} else {
-			s.human.release(k);
+		if (!resultAccepts(s)) {
+			return; // K.O. 를 보이는 동안: 판 끝에 누르던 키로 넘어가지 않게
+		}
+		switch (a) {
+		case MOVE_LEFT -> moveChoice(-1);
+		case MOVE_RIGHT -> moveChoice(1);
+		case RETRY -> choose(choice);
+		case MENU -> choose(BattleResult.MENU);
+		default -> {
+			// 다른 키는 결과 카드에서 쓰지 않는다
+		}
 		}
 	}
 
-	/** 2초 안에 Esc 를 한 번 눌러 둔 상태인가. (처음 값에서 빼면 넘쳐 음수가 되므로 0 을 따로 본다) */
-	private boolean escPending(long now) {
-		return escAt != 0 && now - escAt < 2000;
+	/**
+	 * 결과 카드가 키와 마우스를 받는가 (진 판은 끝난 뒤 1.15초부터, 기권한 판은 바로, 오류 카드는 아니다). 모래 화면의
+	 * {@code SandPanel.resultReady()} 와 같다: 창이 결과 카드용 키를 따로 들을 때 같은 때부터 받게 쓴다.
+	 */
+	boolean resultReady() {
+		GameSession s = session;
+		return s != null && s.over() && s.failure() == null && resultAccepts(s);
 	}
 
-	private static HumanInput.Key key(int code) {
-		switch (code) {
-		case KeyEvent.VK_LEFT:
-			return HumanInput.Key.LEFT;
-		case KeyEvent.VK_RIGHT:
-			return HumanInput.Key.RIGHT;
-		case KeyEvent.VK_DOWN:
-			return HumanInput.Key.SOFT_DROP;
-		case KeyEvent.VK_SPACE:
-			return HumanInput.Key.HARD_DROP;
-		case KeyEvent.VK_UP:
-		case KeyEvent.VK_X:
-			return HumanInput.Key.CW;
-		case KeyEvent.VK_Z:
-		case KeyEvent.VK_CONTROL:
-			return HumanInput.Key.CCW;
-		case KeyEvent.VK_C:
-		case KeyEvent.VK_SHIFT:
-			return HumanInput.Key.HOLD;
-		default:
-			return null;
+	/** 결과 카드가 키를 받는가 (진 판은 끝난 뒤 1.15초부터, 기권한 판은 바로). */
+	private static boolean resultAccepts(GameSession s) {
+		synchronized (s.lock) {
+			long over = BattleFx.overMs(s);
+			return over >= 0 && over >= BattleResult.keysAt(s);
 		}
+	}
+
+	private void moveChoice(int d) {
+		int next = Math.max(0, Math.min(BattleResult.CHOICES.length - 1, choice + d));
+		if (next == choice) {
+			sounds.play(Sfx.DENY); // 끝이라 움직이지 않는다
+			return;
+		}
+		choice = next;
+		sounds.play(Sfx.MENU_MOVE);
+		repaint();
+	}
+
+	/** 결과 카드의 단추 하나를 정한다: 다시 하기, 같은 판 다시, 메뉴로 (앞 판의 소리를 끝내고 떠난다). */
+	private void choose(int k) {
+		switch (k) {
+		case BattleResult.RETRY -> {
+			sounds.leave(Sfx.MENU_SELECT);
+			actions.restart(false);
+		}
+		case BattleResult.SAME -> {
+			sounds.leave(Sfx.MENU_SELECT);
+			actions.restart(true);
+		}
+		default -> {
+			sounds.leave(Sfx.MENU_BACK);
+			actions.menu();
+		}
+		}
+	}
+
+	/** 마우스가 결과 카드의 단추 위로: 그 단추를 고른다. */
+	void hover(int x, int y) {
+		int k = choiceAt(x, y);
+		if (k >= 0 && k != choice) {
+			choice = k;
+			sounds.play(Sfx.MENU_MOVE);
+			repaint();
+		}
+	}
+
+	/** 마우스로 누름: 결과 카드의 단추면 그것을 정한다 (키를 받기 시작한 뒤). 시험은 직접 부른다. */
+	void click(int x, int y) {
+		GameSession s = session;
+		int k = choiceAt(x, y);
+		if (s == null || k < 0 || !s.over() || s.failure() != null || !resultAccepts(s)) {
+			return;
+		}
+		choice = k;
+		choose(k);
+	}
+
+	/** (x, y) 에 있는 결과 카드의 단추, 없으면 -1. */
+	private int choiceAt(double x, double y) {
+		if (!choicesShown) {
+			return -1;
+		}
+		for (int k = 0; k < choiceHits.length; k++) {
+			if (choiceHits[k] != null && choiceHits[k].contains(x, y)) {
+				return k;
+			}
+		}
+		return -1;
+	}
+
+	/** 결과 카드에서 고른 단추 ({@link BattleResult#RETRY}, {@link BattleResult#SAME}, {@link BattleResult#MENU}). */
+	int choice() {
+		return choice;
+	}
+
+	/** 결과 카드 단추 {@code k} 의 자리 (마지막으로 그린 결과 카드, 패널 좌표). 결과 카드가 없으면 null. 시험용. */
+	Rectangle2D choiceBounds(int k) {
+		return choicesShown && choiceHits[k] != null ? (Rectangle2D) choiceHits[k].clone() : null;
+	}
+
+	/** 2초 안에 Esc 를 한 번 눌러 둔 상태인가 (세션 시계). */
+	private boolean escPending(GameSession s) {
+		return escArmed && s.clockNanos() - escAtNanos < ESC_WINDOW_NS;
 	}
 
 	// ------------------------------------------------------------------ 그리기
@@ -203,219 +371,221 @@ final class GamePanel extends JPanel {
 		g.dispose();
 	}
 
-	private void paintSession(Graphics2D g, GameSession s) {
-		TimedMatch m = s.match;
-		int players = m.size();
+	/** 화면 크기에서 정한 자리: 칸 크기, 첫 플레이어의 왼쪽, 위 띠의 위, 보드의 위. */
+	private record Layout(int c, int left, int y0, int top) {
+	}
+
+	private Layout layout(int players) {
 		double unitsWide = players * PLAYER_W + (players - 1) * GAP_W + 2;
 		double unitsTall = TOP_H + ROWS + BOTTOM_H;
 		int c = (int) Math.max(8, Math.min(getWidth() / unitsWide, getHeight() / unitsTall));
 		int left = (getWidth() - (int) Math.round(unitsWide * c)) / 2 + c;
 		int y0 = (getHeight() - (int) Math.round(unitsTall * c)) / 2;
-		int top = y0 + (int) Math.round(TOP_H * c);
-		long now = m.time();
+		return new Layout(c, left, y0, y0 + (int) Math.round(TOP_H * c));
+	}
 
-		Geo[] geos = new Geo[players];
-		for (int i = 0; i < players; i++) {
-			geos[i] = Geo.of(left + (int) Math.round(i * (PLAYER_W + GAP_W) * c), top, c);
-			paintPlayer(g, s, i, geos[i], now);
+	private BattleGeo geo(Layout l, int i) {
+		return BattleGeo.of(l.left() + (int) Math.round(i * (PLAYER_W + GAP_W) * l.c()), l.top(), l.c());
+	}
+
+	/** 지금 크기에서 플레이어 i 의 자리 (판이 없으면 null). 시험이 보드의 화소를 볼 때 쓴다. */
+	BattleGeo geoOf(int i) {
+		GameSession s = session;
+		return s == null ? null : geo(layout(s.match.size()), i);
+	}
+
+	private void paintSession(Graphics2D g, GameSession s) {
+		BattleStyle st = style != null ? style : BattleStyle.of(s);
+		TimedMatch m = s.match;
+		int players = m.size();
+		Layout l = layout(players);
+		int c = l.c();
+		int y0 = l.y0();
+		long now = BattleFx.now(s);
+		long overMs = BattleFx.overMs(s);
+		int countdown = s.countdown();
+		sounds.play(countdownSounds.update(countdown, !s.paused() && !s.over()));
+		if (s.paused() != pausedSeen) { // 창이 저절로 멈춘 것도 알아챈다
+			pausedSeen = s.paused();
+			pauseFlipNanos = s.clockNanos();
 		}
-		if (players == 2 && !m.isOver()) {
+
+		BattleGeo[] geos = new BattleGeo[players];
+		for (int i = 0; i < players; i++) {
+			geos[i] = geo(l, i);
+			paintPlayer(g, s, i, geos[i], now, overMs, st, countdown);
+		}
+		if (players == 2 && !s.over()) {
 			paintAttackChips(g, s, geos, now);
 		}
-		paintHud(g, s, c, y0);
-		if (s.aiWarning != null) {
-			g.setFont(Theme.font(Math.max(11, c * 0.4), false));
-			g.setColor(Theme.WARN);
-			g.drawString(s.aiWarning, c, getHeight() - c / 3);
-		}
+		hud.paint(g, s, getWidth(), c, y0, now);
+		paintOverlays(g, s, c, overMs, st);
+	}
 
-		int countdown = s.countdown();
-		if (countdown > 0) {
-			paintCountdown(g, String.valueOf(countdown), Theme.TEXT, c, true);
-		} else if (s.showGo()) {
-			paintCountdown(g, "GO!", Theme.OK, c, false);
+	/** 카운트다운·GO!, 오류 카드, 결과 카드, 일시정지 카드, 아래쪽 알림. */
+	private void paintOverlays(Graphics2D g, GameSession s, int c, long overMs, BattleStyle st) {
+		int w = getWidth();
+		int h = getHeight();
+		long left = s.countdownMs();
+		if (left > 0) {
+			BattleOverlay.countdown(g, w, h, c, left, left <= 1 && s.aiLoading());
+		} else {
+			long go = s.goAgeMs();
+			if (go >= 0) {
+				BattleOverlay.go(g, w, h, c, go, st);
+			}
 		}
+		choicesShown = false;
+		if (s.failure() != null) {
+			BattleOverlay.failure(g, w, h, c, s.human.keys(), s.failure());
+			return;
+		}
+		if (s.over()) {
+			long ms = overMs - BattleResult.cardAt(s);
+			if (overMs >= 0 && ms >= 0) {
+				BattleResult.paint(g, s, w, h, c, ms, choice, choiceHits, st);
+				choicesShown = true;
+			}
+			return;
+		}
+		long since = (s.clockNanos() - pauseFlipNanos) / 1_000_000;
 		if (s.paused()) {
-			paintMessage(g, "일시정지", "P  계속   ·   Esc  메뉴", c);
-		} else if (m.isOver()) {
-			paintResult(g, s, c);
-		} else if (escPending(System.currentTimeMillis())) {
-			paintToast(g, "Esc를 한 번 더 누르면 기권하고 메뉴로 갑니다", c);
+			if (s.settings.versusAi()) {
+				// 사람 대 AI 를 멈춘 동안에는 두 보드를 가린다: 멈춰 놓고 더미를 살펴보는 이득이 없게 (GameSession.togglePause)
+				Theme.backgroundCached(g, w, h);
+			}
+			double in = Motion.enter(Motion.clamp01(since / (double) PAUSE_IN_MS));
+			BattleOverlay.pause(g, w, h, c, s.human.keys(), s.settings.versusAi(), in,
+					st.m() > 0 ? 0.96 + 0.04 * in : 1);
+			return;
+		}
+		if (since >= 0 && since < PAUSE_OUT_MS) { // 막 풀었다: 카드가 사라진다 (다시 가기 카운트다운과 겹친다)
+			BattleOverlay.pause(g, w, h, c, s.human.keys(), s.settings.versusAi(),
+					1 - Motion.exit(since / (double) PAUSE_OUT_MS), 1);
+			return;
+		}
+		if (escPending(s)) {
+			String esc = KeyNames.phrase(s.human.keys().keys(KeyAction.MENU).get(0));
+			BattleOverlay.toast(g, w, h, c, esc + "를 한 번 더 누르면 기권하고 메뉴로 가요", Theme.withAlpha(Theme.DANGER, 225),
+					Color.WHITE, (s.clockNanos() - escAtNanos) / 1_000_000, ESC_WINDOW_NS / 1_000_000);
+			return;
+		}
+		paintAiNotice(g, s, c);
+	}
+
+	/**
+	 * AI 모델 알림: 판 도중 기준 AI 로 바뀌면 아래쪽 알림({@link GameSession#NOTICE_MS} 동안), 그 밖에 기준 AI 가 두는 판이면
+	 * 왼쪽 아래에 짧은 한 줄 (모델을 불러오지 못함, 판 도중 바뀜). 자세한 이유는 콘솔에 남는다.
+	 */
+	private void paintAiNotice(Graphics2D g, GameSession s, int c) {
+		for (int i = 0; i < s.match.size(); i++) {
+			if (s.notice(i)) {
+				BattleOverlay.toast(g, getWidth(), getHeight(), c, s.aiStatus().reason(), Theme.withAlpha(Theme.WARN, 235),
+						Theme.BG_TOP, Motion.LONG, 0);
+				return;
+			}
+		}
+		GameSession.AiStatus ai = s.aiStatus();
+		if (ai.fallback()) {
+			g.setColor(Theme.WARN);
+			Theme.Type.BODY.draw(g, ai.reason(), Math.max(11, c * 0.42), c, getHeight() - c / 3.0, Theme.Align.LEFT);
 		}
 	}
 
 	// ------------------------------------------------------------------ 플레이어 한 명
 
-	private void paintPlayer(Graphics2D g, GameSession s, int i, Geo geo, long now) {
+	private void paintPlayer(Graphics2D g, GameSession s, int i, BattleGeo geo, long now, long overMs, BattleStyle st,
+			int countdown) {
 		TimedPlayer p = s.match.player(i);
 		GameModel game = p.game();
 		GameSession.Tally t = s.tallies[i];
 		Color pc = i == 0 ? Theme.P1 : Theme.P2;
 		int c = geo.c();
-		int x0 = geo.x0();
-		int top = geo.top();
-		int boardX = geo.boardX();
-		int boardW = geo.boardW();
-		int boardH = geo.boardH();
-		int cardW = geo.cardW();
-		int nextX = geo.nextX();
-		double pad = 0.18 * c;
-		double arc = 0.6 * c;
+		int pad = (int) geo.pad();
+		long winMs = winner(s) == i ? Math.max(0, overMs) : -1;
+		BattleHud.name(g, s, i, geo.boardX() - pad, geo.top() - (int) Math.round(2.45 * c), c, pc, winMs >= 0);
 
-		paintName(g, s, i, boardX - (int) pad, top - (int) Math.round(2.45 * c), c, pc);
-
-		// 보드 테두리: 평소에는 플레이어 색, 위험하면 빨갛게 깜빡인다.
 		// 위험: 쌓인 높이에 곧 올라올 방해 줄(한 번에 최대 8줄)을 더해 본다
-		boolean danger = !game.isOver() && maxHeight(game) + Math.min(game.pendingLines(), 8) >= DANGER_HEIGHT;
-		Theme.card(g, boardX - pad, top - pad, boardW + 2 * pad, boardH + 2 * pad, arc, Theme.BOARD, null);
-		if (danger) {
-			Theme.glow(g, boardX - pad, top - pad, boardW + 2 * pad, boardH + 2 * pad, arc, Theme.DANGER,
-					0.6 + 0.4 * Math.sin(now / 120.0));
-		} else {
-			Theme.glow(g, boardX - pad, top - pad, boardW + 2 * pad, boardH + 2 * pad, arc, pc, 0.35);
+		int fill = maxHeight(game) + Math.min(game.pendingLines(), 8);
+		boolean danger = !game.isOver() && fill >= DANGER_HEIGHT;
+		if (danger && s.seat(i) == null && !s.paused() && !s.over() && countdown == 0 && s.user.heartbeat()) {
+			sounds.play(SoundCues.danger(fill)); // 사람의 보드만. 쿨다운이 심장 박자를 맞춘다
 		}
-		g.setColor(Theme.GRID);
-		for (int col = 1; col < Grid.WIDTH; col++) {
-			g.drawLine(boardX + col * c, top, boardX + col * c, top + boardH - 1);
-		}
-		for (int r = 1; r < ROWS; r++) {
-			g.drawLine(boardX, top + r * c, boardX + boardW - 1, top + r * c);
-		}
-		if (danger) { // 위쪽에서 숨 쉬듯 번지는 빨간 빛
-			int a = (int) (80 * (0.55 + 0.45 * Math.sin(now / 160.0)));
-			g.setPaint(new GradientPaint(0, top, Theme.withAlpha(Theme.DANGER, a), 0, top + 6 * c,
-					Theme.withAlpha(Theme.DANGER, 0)));
-			g.fillRect(boardX, top, boardW, 6 * c);
-		}
-		for (int r = VISIBLE_TOP; r < Grid.HEIGHT; r++) {
-			for (int col = 0; col < Grid.WIDTH; col++) {
-				int v = game.cell(r, col);
-				if (v != Grid.EMPTY) {
-					Theme.block(g, boardX + col * c, top + (r - VISIBLE_TOP) * c, c, v, 255, false);
-				}
-			}
-		}
-		if (!game.isOver()) {
-			PieceState piece = p.piece();
-			int code = piece.type().code();
-			for (int[] cell : p.ghost().cells()) {
-				if (cell[0] >= VISIBLE_TOP) {
-					Theme.ghost(g, boardX + cell[1] * c, top + (cell[0] - VISIBLE_TOP) * c, c, code);
-				}
-			}
-			for (int[] cell : piece.cells()) {
-				// 숨김 영역의 아래 두 줄까지는 보드 위 여백에 그린다(막 나온 블록도 또렷하게).
-				if (cell[0] >= VISIBLE_TOP - 2) {
-					Theme.block(g, boardX + cell[1] * c, top + (cell[0] - VISIBLE_TOP) * c, c, code, 255, false);
-				}
-			}
-		} else {
-			Composite old = g.getComposite();
-			g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.6f));
-			g.setColor(Color.BLACK);
-			g.fill(new RoundRectangle2D.Double(boardX - pad, top - pad, boardW + 2 * pad, boardH + 2 * pad, arc, arc));
-			g.setComposite(old);
-			g.setFont(Theme.font(1.4 * c, true));
-			g.setColor(Theme.DANGER);
-			Theme.centered(g, "K.O.", boardX + boardW / 2.0, top + boardH * 0.45);
-		}
+		long koMs = game.isOver() ? (overMs >= 0 ? overMs : Long.MAX_VALUE / 4) : -1;
 
-		paintMeter(g, game.pendingLines(), geo.meterX(), top, geo.meterW(), boardH, c, now);
-		if (danger) { // 보드 왼쪽 바깥(받을 가비지 막대 위)에 둔다: 막 나온 블록과 겹치지 않게
+		// 보드 묶음: 흔들림과 튀는 반동으로 함께 움직인다 (HUD 는 움직이지 않는다)
+		int dx = 0;
+		int dy = 0;
+		if (st.shakes(i)) {
+			double tr = BattleFx.trauma(s, i, now, koMs >= 0 ? now - koMs : Long.MIN_VALUE);
+			if (tr > 0) {
+				dx = (int) Math.round(BattleFx.shakeX(s, i, now, tr, c, st.m()));
+				dy = (int) Math.round(BattleFx.shakeY(s, i, now, tr, c, st.m()));
+			}
+			dy += BattleFx.bump(s, i, now, c, st.m());
+		}
+		g.translate(dx, dy);
+		BattleBoard.paint(g, s, i, geo, now, koMs, winMs, st, danger);
+		g.translate(-dx, -dy);
+
+		BattleFx.edgeFlares(g, s, i, geo, now, st);
+		meterTop[i] = BattleMeter.paint(g, s, i, geo, now, st);
+		if (danger) { // 보드 왼쪽 바깥(받을 줄 막대 위)에 둔다: 막 나온 블록과 겹치지 않게
 			double fpx = Math.max(12, 0.42 * c);
 			g.setFont(Theme.font(fpx, true));
-			int w = g.getFontMetrics().stringWidth("위험") + (int) Math.round(fpx * 1.2);
-			Theme.chip(g, "위험", boardX - (int) Math.round(0.3 * c) - w, top - (int) Math.round(0.55 * c), fpx,
-					Color.WHITE, Theme.withAlpha(Theme.DANGER, 215));
+			int cw = g.getFontMetrics().stringWidth("위험") + (int) Math.round(fpx * 1.2);
+			Theme.chip(g, "위험", geo.boardX() - (int) Math.round(0.3 * c) - cw, geo.top() - (int) Math.round(0.55 * c),
+					fpx, Color.WHITE, Theme.withAlpha(Theme.DANGER, 215));
 		}
-		paintHold(g, game, x0, top, cardW, c);
-		paintNext(g, game.preview(), nextX, top, cardW, c);
-		paintInfo(g, game, t, nextX, top + (int) Math.round(14.9 * c), cardW, (int) Math.round(5.1 * c), c);
-		paintStats(g, game, t, boardX - (int) pad, top + boardH + (int) Math.round(0.45 * c), boardW + (int) (2 * pad),
-				(int) Math.round(2.3 * c), c, s.match.time());
-		if (!s.match.isOver()) {
-			paintLog(g, t, geo, now, pc, s.match.size() == 2);
-			paintPerfect(g, t, geo, now);
-		}
-	}
-
-	/** 이름과 꼬리표: 나 / AI(난이도·페르소나) / 연습(방해 줄). */
-	private static void paintName(Graphics2D g, GameSession s, int i, int x, int baseline, int c, Color pc) {
-		boolean solo = s.match.size() == 1;
-		String name = solo ? "연습" : i == 0 ? "나" : "AI";
-		g.setFont(Theme.font(0.66 * c, true));
-		g.setColor(Theme.TEXT);
-		g.drawString(name, x, baseline);
-		int cx = x + g.getFontMetrics().stringWidth(name) + (int) Math.round(0.35 * c);
-		double fpx = 0.38 * c;
-		Color chipBg = Theme.withAlpha(pc, 50);
-		if (solo) {
-			GameModel.Scheduler sc = s.settings.scheduler();
-			Theme.chip(g, sc == GameModel.Scheduler.NONE ? "방해 줄 없음" : sc == GameModel.Scheduler.S_3 ? "방해 줄 조금씩" : "방해 줄 섞어서",
-					cx, baseline - 2, fpx, pc, chipBg);
-		} else if (i == 0) {
-			Theme.chip(g, "P1", cx, baseline - 2, fpx, pc, chipBg);
-		} else {
-			cx += Theme.chip(g, s.settings.difficulty().name(), cx, baseline - 2, fpx, pc, chipBg) + (int) (0.2 * c);
-			if (s.settings.difficulty().personas() && s.settings.persona().model() != null) {
-				cx += Theme.chip(g, s.settings.persona().name(), cx, baseline - 2, fpx, Theme.TEXT_DIM,
-						Theme.withAlpha(Theme.TEXT_DIM, 40)) + (int) (0.2 * c);
-			}
-			if (s.aiWarning != null) {
-				cx += Theme.chip(g, "기준 AI", cx, baseline - 2, fpx, Theme.WARN, Theme.withAlpha(Theme.WARN, 45))
-						+ (int) (0.2 * c);
-			}
-			double think = s.ai() == null ? -1 : s.ai().thinkProgress();
-			if (think >= 0) { // AI 가 새 블록을 보고 생각하는 동안 차오르는 고리
-				double r = 0.27 * c;
-				double ox = cx + r;
-				double oy = baseline - 0.27 * c - r * 0.2;
-				java.awt.Stroke old = g.getStroke();
-				g.setStroke(new BasicStroke(Math.max(2f, c / 11f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-				g.setColor(Theme.withAlpha(pc, 60));
-				g.draw(new Ellipse2D.Double(ox - r, oy - r, 2 * r, 2 * r));
-				g.setColor(pc);
-				g.draw(new Arc2D.Double(ox - r, oy - r, 2 * r, 2 * r, 90, -360 * think, Arc2D.OPEN));
-				g.setStroke(old);
-			}
+		ColorPalettes.Look look = st.look();
+		paintHold(g, game, geo, look);
+		paintNext(g, game.preview(), geo, look);
+		paintInfo(g, game, t, geo.nextX(), geo.top() + (int) Math.round(14.9 * c), geo.cardW(),
+				(int) Math.round(5.1 * c), c);
+		paintStats(g, game, t, geo.boardX() - pad, geo.top() + geo.boardH() + (int) Math.round(0.45 * c),
+				geo.boardW() + 2 * pad, (int) Math.round(2.3 * c), c, s.match.time());
+		if (!s.over()) {
+			BattleLog.paint(g, s, i, geo, now, st, pc);
+			BattleLog.perfect(g, t, geo, now);
 		}
 	}
 
-	/** 받을 가비지: 한 줄에 한 칸. 많을수록 노랑 → 주황 → 빨강, 8 줄 이상이면 깜빡인다. */
-	private static void paintMeter(Graphics2D g, int pending, int x, int top, int w, int h, int c, long now) {
-		Theme.card(g, x, top, w, h, w, Theme.BOARD, Theme.BORDER);
-		if (pending <= 0) {
-			return;
+	/** 이긴 보드 (사람 대 AI 에서 승부가 났을 때), 아니면 -1. 무승부와 오류에는 없다. */
+	private static int winner(GameSession s) {
+		if (s.match.size() < 2 || s.failure() != null) {
+			return -1;
 		}
-		int n = Math.min(pending, ROWS);
-		Color col = pending >= 8 ? Theme.DANGER : pending >= 4 ? Theme.mix(Theme.WARN, Theme.DANGER, 0.5) : Theme.WARN;
-		int alpha = pending >= 8 ? (int) (185 + 70 * Math.sin(now / 90.0)) : 235;
-		g.setColor(Theme.withAlpha(col, alpha));
-		for (int k = 0; k < n; k++) {
-			g.fill(new RoundRectangle2D.Double(x + 2, top + h - (k + 1) * c + 2, w - 4, c - 4, w / 2.0, w / 2.0));
-		}
-		g.setFont(Theme.font(Math.max(13, 0.48 * c), true));
-		g.setColor(col);
-		Theme.centered(g, String.valueOf(pending), x + w / 2.0, top + h - n * c - 0.25 * c);
+		return switch (s.result()) {
+		case P1 -> 0;
+		case P2 -> 1;
+		default -> -1;
+		};
 	}
 
-	private static void paintHold(Graphics2D g, GameModel game, int x, int top, int w, int c) {
-		Theme.card(g, x, top, w, 3.4 * c, 0.5 * c, Theme.SURFACE, Theme.BORDER);
+	private static void paintHold(Graphics2D g, GameModel game, BattleGeo geo, ColorPalettes.Look look) {
+		int c = geo.c();
+		int x = geo.x0();
+		int top = geo.top();
+		Theme.card(g, x, top, geo.cardW(), 3.4 * c, 0.5 * c, Theme.SURFACE, Theme.BORDER);
 		cardTitle(g, "HOLD", x, top, c);
 		if (game.hold() != null) {
-			mini(g, game.hold(), x, top + 0.95 * c, w, 2.2 * c, 0.78 * c, game.holdUsed());
+			mini(g, look, game.hold(), x, top + 0.95 * c, geo.cardW(), 2.2 * c, 0.78 * c, game.holdUsed());
 		}
 	}
 
 	/** 미리보기: 바로 다음 블록은 크게, 나머지 넷은 작게. */
-	private static void paintNext(Graphics2D g, List<PieceType> preview, int x, int top, int w, int c) {
+	private static void paintNext(Graphics2D g, List<PieceType> preview, BattleGeo geo, ColorPalettes.Look look) {
+		int c = geo.c();
+		int x = geo.nextX();
+		int top = geo.top();
+		int w = geo.cardW();
 		Theme.card(g, x, top, w, 14.4 * c, 0.5 * c, Theme.SURFACE, Theme.BORDER);
 		cardTitle(g, "NEXT", x, top, c);
 		for (int k = 0; k < preview.size(); k++) {
 			if (k == 0) {
-				mini(g, preview.get(0), x, top + 0.95 * c, w, 2.6 * c, 0.86 * c, false);
+				mini(g, look, preview.get(0), x, top + 0.95 * c, w, 2.6 * c, 0.86 * c, false);
 			} else {
-				mini(g, preview.get(k), x, top + 3.75 * c + (k - 1) * 2.6 * c, w, 2.4 * c, 0.62 * c, false);
+				mini(g, look, preview.get(k), x, top + 3.75 * c + (k - 1) * 2.6 * c, w, 2.4 * c, 0.62 * c, false);
 			}
 		}
 	}
@@ -423,228 +593,102 @@ final class GamePanel extends JPanel {
 	/** 미리보기 아래: 지금 콤보, B2B, 테트리스와 최대 콤보. */
 	private static void paintInfo(Graphics2D g, GameModel game, GameSession.Tally t, int x, int y, int w, int h, int c) {
 		Theme.card(g, x, y, w, h, 0.5 * c, Theme.SURFACE, Theme.BORDER);
-		int padX = (int) Math.round(0.4 * c);
-		g.setFont(Theme.font(Math.max(12, 0.44 * c), true));
-		g.setColor(Theme.TEXT_FAINT);
-		g.drawString("콤보", x + padX, y + (int) Math.round(0.75 * c));
-		boolean combo = game.combo() >= 1;
-		g.setFont(Theme.font(1.05 * c, true));
-		g.setColor(combo ? Theme.GOLD : Theme.TEXT_FAINT);
-		g.drawString(combo ? String.valueOf(game.combo()) : "–", x + padX, y + (int) Math.round(1.95 * c));
+		double padX = 0.4 * c;
+		g.setColor(Theme.LABEL);
+		Theme.Type.LABEL.draw(g, "콤보", 0.5 * c, x + padX, y + 0.78 * c, Theme.Align.LEFT);
+		if (game.combo() >= 1) {
+			g.setColor(Theme.GOLD);
+			g.setFont(Theme.display(1.3 * c));
+			Theme.drawNumber(g, String.valueOf(game.combo()), x + padX, y + 2.1 * c, Theme.Align.LEFT);
+		} else { // 자리 표시 "–" 는 숫자보다 가늘게
+			g.setColor(Theme.TEXT_FAINT);
+			g.setFont(Theme.numeric(0.9 * c));
+			Theme.text(g, "–", x + padX, y + 1.95 * c, Theme.Align.LEFT);
+		}
 		boolean b2b = game.b2b();
-		int chipW = (int) Math.round(1.55 * c);
-		Theme.card(g, x + w - padX - chipW, y + 0.95 * c, chipW, 0.72 * c, 0.72 * c,
-				b2b ? Theme.withAlpha(Theme.WARN, 230) : Theme.withAlpha(Theme.BORDER, 255), null);
-		g.setFont(Theme.font(Math.max(12, 0.44 * c), true));
-		g.setColor(b2b ? Theme.BG_TOP : Theme.TEXT_FAINT);
-		Theme.centered(g, "B2B", x + w - padX - chipW / 2.0, y + 1.47 * c);
-		row(g, "테트리스", String.valueOf(t.tetrises), x + padX, x + w - padX, y + (int) Math.round(3.05 * c), c);
-		row(g, "최대 콤보", String.valueOf(Math.max(0, t.maxCombo)), x + padX, x + w - padX, y + (int) Math.round(4.2 * c),
-				c);
+		double chipW = 1.55 * c;
+		double chipX = x + w - padX - chipW;
+		Theme.card(g, chipX, y + 1.0 * c, chipW, 0.72 * c, 0.72 * c, b2b ? Theme.withAlpha(Theme.WARN, 230) : Theme.BORDER,
+				null);
+		g.setColor(b2b ? Theme.BG_TOP : Theme.TEXT_DIM);
+		Theme.Type.LABEL.draw(g, "B2B", 0.46 * c, chipX + chipW / 2, y + 1.53 * c, Theme.Align.CENTER);
+		row(g, "테트리스", String.valueOf(t.tetrises), x + padX, x + w - padX, y + 3.1 * c, c);
+		row(g, "최대 콤보", String.valueOf(Math.max(0, t.maxCombo)), x + padX, x + w - padX, y + 4.25 * c, c);
 	}
 
-	private static void row(Graphics2D g, String label, String value, int x, int right, int baseline, int c) {
-		g.setFont(Theme.font(Math.max(12, 0.44 * c), false));
-		g.setColor(Theme.TEXT_DIM);
-		g.drawString(label, x, baseline);
-		g.setFont(Theme.font(0.48 * c, true));
+	private static void row(Graphics2D g, String label, String value, double x, double right, double baseline, int c) {
+		g.setColor(Theme.LABEL);
+		Theme.Type.LABEL.draw(g, label, 0.5 * c, x, baseline, Theme.Align.LEFT);
 		g.setColor(Theme.TEXT);
-		Theme.right(g, value, right, baseline);
+		Theme.Type.NUMERIC.draw(g, value, 0.62 * c, right, baseline, Theme.Align.RIGHT);
 	}
 
-	/** 보드 아래 통계: 초당 블록(PPS), 공격, 보냄, APP, T-spin. */
+	/** 보드 아래 통계: 초당 블록(PPS), 공격, 보냄, APP, T-spin. 라벨 0.5c, 값 1.0c 고정 폭 숫자 (SPEC V2). */
 	private static void paintStats(Graphics2D g, GameModel game, GameSession.Tally t, int x, int y, int w, int h, int c,
 			long timeMs) {
 		Theme.card(g, x, y, w, h, 0.5 * c, Theme.SURFACE, Theme.BORDER);
 		int pieces = game.pieces();
 		String pps = String.format(Locale.ROOT, "%.2f", pieces / Math.max(1.0, timeMs / 1000.0));
+		String app = String.format(Locale.ROOT, "%.2f", pieces == 0 ? 0 : (double) game.attackTotal() / pieces);
 		String[][] cols = { { "PPS", pps }, { "공격", String.valueOf(game.attackTotal()) },
-				{ "보냄", String.valueOf(game.sentTotal()) },
-				{ "APP", String.format(Locale.ROOT, "%.2f", pieces == 0 ? 0 : (double) game.attackTotal() / pieces) },
-				{ "T-spin", String.valueOf(t.tspins) } };
+				{ "보냄", String.valueOf(game.sentTotal()) }, { "APP", app }, { "T-SPIN", String.valueOf(t.tspins) } };
 		double colW = w / (double) cols.length;
 		for (int k = 0; k < cols.length; k++) {
 			double cx = x + colW * (k + 0.5);
-			g.setFont(Theme.font(Math.max(12, 0.44 * c), true));
-			g.setColor(Theme.TEXT_FAINT);
-			Theme.centered(g, cols[k][0], cx, y + 0.78 * c);
-			g.setFont(Theme.font(0.66 * c, true));
+			g.setColor(Theme.LABEL);
+			Theme.Type.LABEL.draw(g, cols[k][0], 0.5 * c, cx, y + 0.72 * c, Theme.Align.CENTER);
 			g.setColor(Theme.TEXT);
-			Theme.centered(g, cols[k][1], cx, y + 1.72 * c);
+			Theme.Type.NUMERIC.draw(g, cols[k][1], 1.0 * c, cx, y + 1.92 * c, Theme.Align.CENTER);
 		}
 	}
 
 	/**
-	 * 동작 기록 (홀드 아래 빈 칸): 방금 지운 줄의 이름(SINGLE~TETRIS, T-SPIN), B2B·콤보·퍼펙트 클리어 배지, "2줄 → 공격 3",
-	 * 공격 내역(기본·콤보·B2B·PC), 상쇄. 2.6초 동안 보이고 끝의 0.6초에 옅어진다. 과제 3번(지운 줄만큼 공격)을 화면에서 보인다.
+	 * 보낸 공격이 상대의 받을 줄 막대로 날아가는 "+N" (0.45초). 일부만 보냈으면(상쇄) 보낸 만큼만 날아간다. 닿으면 막대의 새
+	 * 조각이 자라며 빛난다({@link BattleMeter}).
 	 */
-	private static void paintLog(Graphics2D g, GameSession.Tally t, Geo geo, long now, Color pc, boolean versus) {
-		long age = now - t.clearAt;
-		if (t.clearLines == 0 || age < 0 || age >= 2600) {
-			return;
-		}
-		int c = geo.c();
-		Composite old = g.getComposite();
-		if (age > 2000) {
-			g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, (2600 - age) / 600f));
-		}
-		double mid = geo.x0() + geo.cardW() / 2.0;
-		double y = geo.top() + 4.7 * c;
-		double small = Math.max(12, 0.44 * c);
-		if (t.clearSpin != Spin.NONE) {
-			g.setFont(Theme.font(small, true));
-			g.setColor(Theme.mix(Theme.piece(PieceType.T.code()), Color.WHITE, 0.25));
-			Theme.centered(g, t.clearSpin == Spin.MINI ? "T-SPIN MINI" : "T-SPIN", mid, y);
-			y += 0.8 * c;
-		}
-		String[] names = { "", "SINGLE", "DOUBLE", "TRIPLE", "TETRIS" };
-		double scale = age < 140 ? 1.25 - 0.25 * age / 140.0 : 1.0;
-		g.setFont(Theme.font(Math.max(14, 0.74 * c * scale), true));
-		g.setColor(t.clearLines == 4 ? Theme.piece(PieceType.I.code()) : Theme.TEXT);
-		Theme.centered(g, names[t.clearLines], mid, y + 0.1 * c);
-		y += 0.95 * c;
-		if (t.clearParts[1] > 0) {
-			y = badge(g, "B2B", mid, y, small, Theme.BG_TOP, Theme.GOLD, c);
-		}
-		if (t.clearCombo >= 1) {
-			y = badge(g, t.clearCombo + " COMBO", mid, y, small, Theme.BG_TOP, Theme.WARN, c);
-		}
-		if (t.clearParts[3] > 0) {
-			y = badge(g, "PERFECT CLEAR", mid, y, small, Theme.BG_TOP, Theme.OK, c);
-		}
-		y += 0.25 * c;
-		g.setFont(Theme.font(Math.max(13, 0.5 * c), true));
-		g.setColor(pc);
-		Theme.centered(g, t.clearLines + "줄 → 공격 " + t.clearAttack, mid, y);
-		y += 0.7 * c;
-		int[] parts = t.clearParts;
-		if (t.clearAttack != parts[0]) { // 보너스가 있을 때만 내역
-			StringBuilder sb = new StringBuilder("기본 " + parts[0]);
-			if (parts[2] > 0) {
-				sb.append(" + 콤보 ").append(parts[2]);
-			}
-			if (parts[1] > 0) {
-				sb.append(" + B2B ").append(parts[1]);
-			}
-			if (parts[3] > 0) {
-				sb.append(" + PC ").append(parts[3]);
-			}
-			g.setFont(Theme.font(small * 0.92, false));
-			g.setColor(Theme.TEXT_DIM);
-			y = wrapCentered(g, sb.toString(), mid, y, geo.cardW() - 0.3 * c, 0.6 * c);
-		}
-		int cancelled = t.clearAttack - t.clearSent;
-		if (cancelled > 0) {
-			g.setFont(Theme.font(small * 0.92, true));
-			g.setColor(Theme.WARN);
-			String text = "상쇄 " + cancelled + (versus && t.clearSent > 0 ? " · 보냄 " + t.clearSent : "");
-			wrapCentered(g, text, mid, y, geo.cardW() - 0.3 * c, 0.6 * c);
-		}
-		g.setComposite(old);
-	}
-
-	/** 가운데 맞춘 배지 하나를 그리고 다음 줄의 기준선을 돌려준다. */
-	private static double badge(Graphics2D g, String text, double mid, double y, double fontPx, Color fg, Color bg, int c) {
-		g.setFont(Theme.font(fontPx, true));
-		int w = g.getFontMetrics().stringWidth(text) + (int) Math.round(fontPx * 1.2);
-		Theme.chip(g, text, (int) Math.round(mid - w / 2.0), (int) Math.round(y), fontPx, fg, bg);
-		return y + 0.8 * c;
-	}
-
-	/** 너비가 넘치면 " + " 에서 줄을 바꿔 가운데 맞춰 그린다. 다음 줄의 기준선을 돌려준다. */
-	private static double wrapCentered(Graphics2D g, String text, double mid, double y, double maxW, double step) {
-		FontMetrics fm = g.getFontMetrics();
-		List<String> lines = new java.util.ArrayList<>();
-		StringBuilder line = new StringBuilder();
-		for (String part : text.split(" (?=[+·])")) {
-			String next = line.length() == 0 ? part : line + " " + part;
-			if (line.length() > 0 && fm.stringWidth(next) > maxW) {
-				lines.add(line.toString());
-				line = new StringBuilder(part);
-			} else {
-				line = new StringBuilder(next);
-			}
-		}
-		lines.add(line.toString());
-		for (String l : lines) {
-			Theme.centered(g, l, mid, y);
-			y += step;
-		}
-		return y;
-	}
-
-	/** 퍼펙트 클리어만은 보드 가운데에 금색 띠로 2초 보인다. */
-	private static void paintPerfect(Graphics2D g, GameSession.Tally t, Geo geo, long now) {
-		long age = now - t.clearAt;
-		if (t.clearParts[3] <= 0 || age < 0 || age >= 2000) {
-			return;
-		}
-		int c = geo.c();
-		int alpha = age > 1500 ? (int) (255 * (2000 - age) / 500.0) : 255;
-		double y = geo.top() + geo.boardH() * 0.4;
-		g.setColor(Theme.withAlpha(Theme.BG_TOP, alpha * 200 / 255));
-		g.fill(new Rectangle2D.Double(geo.boardX(), y - 0.9 * c, geo.boardW(), 1.4 * c));
-		g.setFont(Theme.font(0.8 * c, true));
-		g.setColor(Theme.withAlpha(Theme.GOLD, alpha));
-		Theme.centered(g, "PERFECT CLEAR", geo.boardX() + geo.boardW() / 2.0, y + 0.1 * c);
-	}
-
-	/**
-	 * 보낸 공격이 상대의 받을 가비지 막대로 날아가는 "+N" (0.45초), 도착하면 그 칸들이 0.2초 반짝인다. 일부만 보냈으면(상쇄)
-	 * 보낸 만큼만 날아간다.
-	 */
-	private static void paintAttackChips(Graphics2D g, GameSession s, Geo[] geos, long now) {
+	private void paintAttackChips(Graphics2D g, GameSession s, BattleGeo[] geos, long now) {
 		for (int i = 0; i < 2; i++) {
 			GameSession.Tally t = s.tallies[i];
 			long age = now - t.sentAt;
-			if (t.sentLines <= 0 || age < 0 || age >= 650) {
+			if (t.sentLines <= 0 || age < 0 || age >= SoundCues.ATTACK_FLIGHT_MS) {
 				continue;
 			}
-			Geo from = geos[i];
-			Geo to = geos[1 - i];
+			BattleGeo from = geos[i];
+			BattleGeo to = geos[1 - i];
 			int c = from.c();
 			Color pc = i == 0 ? Theme.P1 : Theme.P2;
 			double sx = i == 0 ? from.boardX() + from.boardW() + 0.4 * c : from.boardX() - 0.4 * c;
 			double sy = from.top() + from.boardH() * 0.55;
-			int pending = Math.min(ROWS, s.match.player(1 - i).game().pendingLines());
 			double tx = to.meterX() + to.meterW() / 2.0;
-			double ty = to.top() + to.boardH() - pending * c;
-			if (age < 450) {
-				double u = age / 450.0;
-				for (int k = 2; k >= 0; k--) { // 꼬리 두 개와 본체
-					double e = Math.max(0, 1 - Math.pow(1 - Math.max(0, u - k * 0.08), 3));
-					double cx = (1 - e) * (1 - e) * sx + 2 * (1 - e) * e * (sx + tx) / 2 + e * e * tx;
-					double cy = (1 - e) * (1 - e) * sy + 2 * (1 - e) * e * (Math.min(sy, ty) - 3 * c) + e * e * ty;
-					int alpha = k == 0 ? 255 : 120 / k;
-					String text = "+" + t.sentLines;
-					g.setFont(Theme.font(Math.max(13, 0.52 * c), true));
-					FontMetrics fm = g.getFontMetrics();
-					double w = fm.stringWidth(text) + 0.6 * c;
-					double h = fm.getHeight() + 0.1 * c;
-					Theme.card(g, cx - w / 2, cy - h / 2, w, h, h, Theme.withAlpha(pc, alpha), null);
-					if (k == 0) {
-						g.setColor(Theme.BG_TOP);
-						Theme.centered(g, text, cx, cy + fm.getAscent() / 2.6);
-					}
+			double ty = meterTop[1 - i];
+			double u = age / (double) SoundCues.ATTACK_FLIGHT_MS;
+			String text = "+" + t.sentLines;
+			g.setFont(Theme.display(0.6 * c));
+			FontMetrics fm = g.getFontMetrics();
+			double w = Theme.textWidth(g, text) + 0.6 * c;
+			double h = fm.getAscent() * 0.75 + 0.42 * c;
+			for (int k = 2; k >= 0; k--) { // 꼬리 둘과 본체
+				double e = Motion.easeOutCubic(Math.max(0, u - k * 0.08));
+				double cx = (1 - e) * (1 - e) * sx + 2 * (1 - e) * e * (sx + tx) / 2 + e * e * tx;
+				double cy = (1 - e) * (1 - e) * sy + 2 * (1 - e) * e * (Math.min(sy, ty) - 3 * c) + e * e * ty;
+				Theme.card(g, cx - w / 2, cy - h / 2, w, h, h, k == 0 ? pc : Fx.alpha(pc, 0.47 / k), null);
+				if (k == 0) {
+					g.setColor(Theme.BG_TOP);
+					Theme.text(g, text, cx, cy + 0.21 * c, Theme.Align.CENTER);
 				}
-			} else { // 도착: 맨 위 칸들이 하얗게 반짝인다
-				int alpha = (int) (200 * (1 - (age - 450) / 200.0));
-				int n = Math.min(t.sentLines, pending);
-				g.setColor(new Color(255, 255, 255, Math.max(0, alpha)));
-				g.fill(new RoundRectangle2D.Double(to.meterX(), ty, to.meterW(), n * c, to.meterW(), to.meterW()));
 			}
 		}
 	}
 
 	private static void cardTitle(Graphics2D g, String title, int x, int top, int c) {
-		g.setFont(Theme.font(Math.max(12, 0.44 * c), true));
-		g.setColor(Theme.TEXT_FAINT);
-		g.drawString(title, x + (int) Math.round(0.4 * c), top + (int) Math.round(0.72 * c));
+		g.setColor(Theme.LABEL);
+		g.setFont(Theme.tracked(Theme.numeric(0.5 * c), 0.12));
+		Theme.text(g, title, x + 0.4 * c, top + 0.72 * c, Theme.Align.LEFT);
 	}
 
 	/** 상자 가운데에 블록 하나를 그린다(홀드, 미리보기). */
-	private static void mini(Graphics2D g, PieceType type, double boxX, double boxY, double boxW, double boxH,
-			double size, boolean grey) {
+	private static void mini(Graphics2D g, ColorPalettes.Look look, PieceType type, double boxX, double boxY,
+			double boxW, double boxH, double size, boolean grey) {
 		int[][] cells = PieceState.spawn(type).cells();
 		int minR = Integer.MAX_VALUE;
 		int maxR = Integer.MIN_VALUE;
@@ -660,7 +704,7 @@ final class GamePanel extends JPanel {
 		double ox = boxX + (boxW - (maxC - minC + 1) * s) / 2.0;
 		double oy = boxY + (boxH - (maxR - minR + 1) * s) / 2.0;
 		for (int[] cell : cells) {
-			Theme.block(g, (int) Math.round(ox + (cell[1] - minC) * s), (int) Math.round(oy + (cell[0] - minR) * s), s,
+			look.block(g, (int) Math.round(ox + (cell[1] - minC) * s), (int) Math.round(oy + (cell[0] - minR) * s), s,
 					type.code(), 255, grey);
 		}
 	}
@@ -674,317 +718,5 @@ final class GamePanel extends JPanel {
 			}
 		}
 		return 0;
-	}
-
-	// ------------------------------------------------------------------ 위 띠: 시계, 중력, 예측 승률
-
-	private void paintHud(Graphics2D g, GameSession s, int c, int y0) {
-		TimedMatch m = s.match;
-		double cx = getWidth() / 2.0;
-		long sec = m.time() / 1000;
-		g.setFont(Theme.font(0.95 * c, true));
-		g.setColor(Theme.TEXT);
-		Theme.centered(g, String.format(Locale.ROOT, "%d:%02d", sec / 60, sec % 60), cx, y0 + 0.9 * c);
-		String level = m.gravityLevel() < 0 ? "" : String.format(Locale.ROOT, "속도 %d단계", m.gravityLevel() + 1);
-		g.setFont(Theme.font(Math.max(12, 0.44 * c), false));
-		g.setColor(Theme.TEXT_DIM);
-		Theme.centered(g, level, cx, y0 + 1.42 * c);
-
-		double p = s.p1Win();
-		if (m.size() < 2 || Double.isNaN(p)) {
-			return;
-		}
-		// 블록이 놓일 때마다 값이 순간 이동하지 않게, 보이는 값이 약 0.2초에 걸쳐 따라간다.
-		long nowNanos = System.nanoTime();
-		if (shownFor != s || Double.isNaN(shownP) || m.isOver()) {
-			shownFor = s;
-			shownP = p;
-		} else {
-			shownP += (p - shownP) * Math.min(1, (nowNanos - shownAt) / 0.18e9);
-		}
-		shownAt = nowNanos;
-		double q = shownP;
-		double w = 13 * c;
-		double h = 0.62 * c;
-		double x = cx - w / 2;
-		double y = y0 + 2.22 * c;
-		Shape track = new RoundRectangle2D.Double(x, y, w, h, h, h);
-		g.setColor(Theme.P2);
-		g.fill(track);
-		Shape old = g.getClip();
-		g.clip(new Rectangle2D.Double(x, y, w * q, h));
-		g.setColor(Theme.P1);
-		g.fill(track);
-		g.setClip(old);
-		g.setColor(new Color(255, 255, 255, 210)); // 50% 눈금
-		g.fill(new Rectangle2D.Double(cx - 1, y - 0.12 * c, 2, h + 0.24 * c));
-		g.setFont(Theme.font(Math.max(16, 0.78 * c), true));
-		g.setColor(Theme.P1);
-		Theme.right(g, String.format(Locale.ROOT, "나 %.0f%%", 100 * q), x - 0.3 * c, y + h * 0.95);
-		g.setColor(Theme.P2);
-		g.drawString(String.format(Locale.ROOT, "%.0f%% AI", 100 * (1 - q)), (float) (x + w + 0.3 * c),
-				(float) (y + h * 0.95));
-		g.setFont(Theme.font(Math.max(12, 0.44 * c), false));
-		g.setColor(Theme.TEXT_DIM);
-		Theme.centered(g, "딥러닝 예측 승률", cx, y - 0.24 * c);
-		paintWinChart(g, s.winHistory, m.time(), x, y + h + 0.2 * c, w, 0.55 * c, false, c);
-		long age = m.time() - s.swingAt;
-		if (!m.isOver() && age >= 0 && age < 1600) { // 크게 움직였을 때: "▲ 12%p · AI 공격 3줄"
-			boolean p1Gains = s.swingDelta > 0;
-			String text = (p1Gains ? "나 ▲ " : "AI ▲ ") + Math.round(Math.abs(s.swingDelta) * 100) + "%p"
-					+ (s.swingCause.isEmpty() ? "" : " · " + s.swingCause);
-			int alpha = age > 1200 ? (int) (255 * (1600 - age) / 400.0) : 255;
-			Color col = p1Gains ? Theme.P1 : Theme.P2;
-			g.setFont(Theme.font(Math.max(12, 0.46 * c), true));
-			FontMetrics fm = g.getFontMetrics();
-			double cw = fm.stringWidth(text) + 0.8 * c;
-			double ch = fm.getHeight() + 0.1 * c;
-			double chipX = p1Gains ? x : x + w - cw;
-			double chipY = y + h + 0.15 * c;
-			Theme.card(g, chipX, chipY, cw, ch, ch, Theme.withAlpha(Theme.BG_TOP, alpha * 230 / 255),
-					Theme.withAlpha(col, alpha));
-			g.setColor(Theme.withAlpha(col, alpha));
-			g.drawString(text, (float) (chipX + 0.4 * c), (float) (chipY + ch / 2 + fm.getAscent() / 2.8));
-		}
-	}
-
-	/**
-	 * 예측 승률의 흐름: 가운데 줄(50%)보다 위는 P1 색, 아래는 P2 색으로 채운다. 결과 화면에서는 크게, 위 띠에서는 작게 그린다.
-	 */
-	private static void paintWinChart(Graphics2D g, List<double[]> history, long end, double x, double y, double w,
-			double h, boolean labels, int c) {
-		if (history.size() < 2 || end <= 0) {
-			return;
-		}
-		Path2D.Double line = new Path2D.Double();
-		Path2D.Double area = new Path2D.Double();
-		double mid = y + h / 2;
-		area.moveTo(x, mid);
-		boolean first = true;
-		for (double[] pt : history) {
-			double px = x + w * Math.min(1, pt[0] / end);
-			double py = y + h * (1 - pt[1]);
-			if (first) {
-				line.moveTo(px, py);
-				first = false;
-			} else {
-				line.lineTo(px, py);
-			}
-			area.lineTo(px, py);
-		}
-		double lastY = y + h * (1 - history.get(history.size() - 1)[1]);
-		line.lineTo(x + w, lastY);
-		area.lineTo(x + w, lastY);
-		area.lineTo(x + w, mid);
-		area.closePath();
-		Shape old = g.getClip();
-		g.clip(new Rectangle2D.Double(x, y, w, h / 2));
-		g.setColor(Theme.withAlpha(Theme.P1, 70));
-		g.fill(area);
-		g.setClip(old);
-		g.clip(new Rectangle2D.Double(x, mid, w, h / 2));
-		g.setColor(Theme.withAlpha(Theme.P2, 70));
-		g.fill(area);
-		g.setClip(old);
-		g.setColor(Theme.withAlpha(Theme.TEXT_FAINT, 160));
-		g.setStroke(new BasicStroke(1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f, new float[] { 4f, 4f }, 0f));
-		g.draw(new Line2D.Double(x, mid, x + w, mid));
-		g.setStroke(new BasicStroke(labels ? 2.2f : 1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-		g.setColor(Theme.TEXT);
-		g.draw(line);
-		g.setStroke(new BasicStroke(1f));
-		if (labels) {
-			g.setFont(Theme.font(Math.max(12, 0.44 * c), false));
-			g.setColor(Theme.TEXT_FAINT);
-			g.drawString("나 100%", (float) (x + 0.15 * c), (float) (y + 0.45 * c));
-			g.drawString("AI 100%", (float) (x + 0.15 * c), (float) (y + h - 0.15 * c));
-			Theme.right(g, "50%", x + w - 0.15 * c, mid - 0.12 * c);
-		}
-	}
-
-	// ------------------------------------------------------------------ 덮개: 카운트다운, 일시정지, 결과, 알림
-
-	private void paintCountdown(Graphics2D g, String text, Color color, int c, boolean veil) {
-		if (veil) {
-			veil(g, 0.45f);
-		}
-		g.setFont(Theme.font(4.2 * c, true));
-		FontMetrics fm = g.getFontMetrics();
-		double cy = getHeight() / 2.0 + fm.getAscent() / 2.6;
-		g.setColor(Theme.withAlpha(color, 60));
-		Theme.centered(g, text, getWidth() / 2.0 + 0.12 * c, cy + 0.12 * c);
-		g.setColor(color);
-		Theme.centered(g, text, getWidth() / 2.0, cy);
-		if (veil) {
-			g.setFont(Theme.font(0.6 * c, true));
-			g.setColor(Theme.TEXT_DIM);
-			Theme.centered(g, "준비", getWidth() / 2.0, cy - fm.getAscent() * 0.95);
-		}
-	}
-
-	private void paintMessage(Graphics2D g, String title, String hint, int c) {
-		veil(g, 0.55f);
-		double w = 11 * c;
-		double h = 4.2 * c;
-		double x = (getWidth() - w) / 2;
-		double y = (getHeight() - h) / 2;
-		Theme.card(g, x, y, w, h, 0.8 * c, Theme.SURFACE, Theme.BORDER);
-		Theme.glow(g, x, y, w, h, 0.8 * c, Theme.ACCENT, 0.5);
-		g.setFont(Theme.font(1.2 * c, true));
-		g.setColor(Theme.TEXT);
-		Theme.centered(g, title, x + w / 2, y + 2.0 * c);
-		g.setFont(Theme.font(0.48 * c, false));
-		g.setColor(Theme.TEXT_DIM);
-		Theme.centered(g, hint, x + w / 2, y + 3.2 * c);
-	}
-
-	private void paintToast(Graphics2D g, String text, int c) {
-		g.setFont(Theme.font(0.5 * c, true));
-		FontMetrics fm = g.getFontMetrics();
-		double w = fm.stringWidth(text) + 1.4 * c;
-		double h = 1.1 * c;
-		double x = (getWidth() - w) / 2;
-		double y = getHeight() - h - 0.5 * c;
-		Theme.card(g, x, y, w, h, h, Theme.withAlpha(Theme.DANGER, 225), null);
-		g.setColor(Color.WHITE);
-		Theme.centered(g, text, x + w / 2, y + h / 2 + fm.getAscent() / 2.8);
-	}
-
-	private void veil(Graphics2D g, float alpha) {
-		Composite old = g.getComposite();
-		g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
-		g.setColor(Color.BLACK);
-		g.fillRect(0, 0, getWidth(), getHeight());
-		g.setComposite(old);
-	}
-
-	/** 결과: 제목, 이유·시간·시드, 두 플레이어 통계 비교, 예측 승률 흐름, 다시 하기·메뉴. */
-	private void paintResult(Graphics2D g, GameSession s, int c) {
-		TimedMatch m = s.match;
-		boolean vs = m.size() == 2;
-		veil(g, 0.62f);
-		double w = (vs ? 17 : 11) * c;
-		double h = (vs ? 15.2 : 11) * c;
-		double x = (getWidth() - w) / 2;
-		double y = (getHeight() - h) / 2;
-		String title;
-		Color tc;
-		switch (m.result()) {
-		case P1:
-			title = "승리!";
-			tc = Theme.OK;
-			break;
-		case P2:
-			title = "패배";
-			tc = Theme.DANGER;
-			break;
-		case DRAW:
-			title = "무승부";
-			tc = Theme.TEXT_DIM;
-			break;
-		default:
-			title = "게임 끝";
-			tc = Theme.ACCENT;
-			break;
-		}
-		Theme.card(g, x, y, w, h, 0.9 * c, Theme.SURFACE, Theme.BORDER);
-		Theme.glow(g, x, y, w, h, 0.9 * c, tc, 0.7);
-		g.setFont(Theme.font(1.5 * c, true));
-		g.setColor(tc);
-		Theme.centered(g, title, x + w / 2, y + 1.95 * c);
-		GameModel me = m.player(0).game();
-		String why = me.isOver() ? topout(me.topout()) : vs ? "상대 " + topout(m.player(1).game().topout()) : "";
-		long sec = m.time() / 1000;
-		g.setFont(Theme.font(Math.max(13, 0.48 * c), false));
-		g.setColor(Theme.TEXT_DIM);
-		Theme.centered(g, String.format(Locale.ROOT, "%s%s%d:%02d   ·   시드 %d", why, why.isEmpty() ? "" : "   ·   ",
-				sec / 60, sec % 60, s.seed), x + w / 2, y + 2.75 * c);
-
-		String[] labels = { "블록", "줄", "공격", "보냄", "APP", "T-spin", "테트리스", "최대 콤보" };
-		double rowY = y + 3.85 * c;
-		double step = 0.62 * c;
-		if (vs) {
-			g.setFont(Theme.font(Math.max(13, 0.48 * c), true));
-			g.setColor(Theme.P1);
-			Theme.centered(g, "나", x + w * 0.27, rowY);
-			g.setColor(Theme.P2);
-			Theme.centered(g, "AI", x + w * 0.73, rowY);
-			rowY += step;
-		}
-		double[][] values = new double[m.size()][];
-		for (int i = 0; i < m.size(); i++) {
-			values[i] = stats(m.player(i).game(), s.tallies[i]);
-		}
-		for (int r = 0; r < labels.length; r++) {
-			double by = rowY + r * step;
-			if (r % 2 == 0) {
-				g.setColor(new Color(255, 255, 255, 8));
-				g.fill(new RoundRectangle2D.Double(x + 0.8 * c, by - 0.45 * c, w - 1.6 * c, step, 0.3 * c, 0.3 * c));
-			}
-			g.setFont(Theme.font(0.4 * c, false));
-			g.setColor(Theme.TEXT_DIM);
-			Theme.centered(g, labels[r], vs ? x + w / 2 : x + w * 0.35, by);
-			if (vs) {
-				for (int i = 0; i < 2; i++) {
-					boolean better = values[i][r] > values[1 - i][r];
-					g.setFont(Theme.font(0.46 * c, better));
-					g.setColor(better ? (i == 0 ? Theme.P1 : Theme.P2) : Theme.TEXT);
-					Theme.centered(g, format(r, values[i][r]), x + w * (i == 0 ? 0.27 : 0.73), by);
-				}
-			} else {
-				g.setFont(Theme.font(0.46 * c, true));
-				g.setColor(Theme.TEXT);
-				Theme.centered(g, format(r, values[0][r]), x + w * 0.65, by);
-			}
-		}
-		double after = rowY + labels.length * step;
-		if (vs && s.winHistory.size() >= 2) {
-			g.setFont(Theme.font(Math.max(12, 0.44 * c), true));
-			g.setColor(Theme.TEXT_FAINT);
-			g.drawString("예측 승률 흐름", (float) (x + 1.0 * c), (float) (after + 0.15 * c));
-			paintWinChart(g, s.winHistory, m.time(), x + 1.0 * c, after + 0.4 * c, w - 2.0 * c, 2.6 * c, true, c);
-		}
-		double ky = y + h - 0.75 * c;
-		g.setFont(Theme.font(Math.max(13, 0.48 * c), true));
-		FontMetrics fm = g.getFontMetrics();
-		String[][] keys = { { "Enter", "다시 하기" }, { "Esc", "메뉴" } };
-		double total = 0;
-		for (String[] k : keys) {
-			total += fm.stringWidth(k[0]) + 0.6 * c + 0.25 * c + fm.stringWidth(k[1]) + 0.9 * c;
-		}
-		double kx = x + (w - total) / 2;
-		for (String[] k : keys) {
-			double kw = fm.stringWidth(k[0]) + 0.6 * c;
-			Theme.card(g, kx, ky - 0.62 * c, kw, 0.85 * c, 0.3 * c, Theme.SURFACE_HI, Theme.BORDER);
-			g.setColor(Theme.TEXT);
-			g.drawString(k[0], (float) (kx + 0.3 * c), (float) ky);
-			kx += kw + 0.25 * c;
-			g.setColor(Theme.TEXT_DIM);
-			g.drawString(k[1], (float) kx, (float) ky);
-			kx += fm.stringWidth(k[1]) + 0.9 * c;
-		}
-	}
-
-	private static double[] stats(GameModel g, GameSession.Tally t) {
-		int pieces = g.pieces();
-		return new double[] { pieces, g.linesTotal(), g.attackTotal(), g.sentTotal(),
-				pieces == 0 ? 0 : (double) g.attackTotal() / pieces, t.tspins, t.tetrises, Math.max(0, t.maxCombo) };
-	}
-
-	private static String format(int row, double v) {
-		return row == 4 ? String.format(Locale.ROOT, "%.2f", v) : String.valueOf((long) v);
-	}
-
-	private static String topout(GameModel.Topout t) {
-		switch (t) {
-		case BLOCK_OUT:
-			return "블록 아웃";
-		case LOCK_OUT:
-			return "락 아웃";
-		case GARBAGE_OUT:
-			return "가비지 아웃";
-		default:
-			return "";
-		}
 	}
 }

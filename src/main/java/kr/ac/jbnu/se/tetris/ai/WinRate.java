@@ -1,5 +1,6 @@
 package kr.ac.jbnu.se.tetris.ai;
 
+import java.io.IOException;
 import java.nio.FloatBuffer;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -28,6 +29,11 @@ import kr.ac.jbnu.se.tetris.core.Rules;
  * <p>
  * 입력은 Python 의 {@code tetris_ai.winprob} 과 비트 단위로 같아야 하므로 정수를 float 로 바꾸는 것 말고는 계산하지 않는다
  * (fixtures/winprob 로 확인). 객체 하나를 여러 스레드가 함께 써도 된다. {@link #close()} 는 모든 호출이 끝난 뒤에 부른다.
+ * <p>
+ * 모델 파일 옆에 그 모델의 보정 파일({@link WinCalibration#fileFor(Path)}, 예: {@code models/winprob_calibration.json})이
+ * 있으면 불러올 때 함께 붙인다(TRAINING.md 10.12). 게임의 승률 막대는 보정한 값 {@link #p1Win(PlayerState, PlayerState, long)}
+ * 을 쓴다. 보정 파일이 없거나 쓸 수 없어도 모델은 그대로 쓰고({@link #calibrationProblem()}), 시간을 받지 않는 메서드들은
+ * 언제나 모델 출력 그대로다.
  */
 public final class WinRate implements AutoCloseable {
 
@@ -66,13 +72,18 @@ public final class WinRate implements AutoCloseable {
 	private final OrtSession session;
 	private final Map<String, String> metadata;
 	private final String name;
+	private final WinCalibration calibration;
+	private final String calibrationProblem;
 	private volatile boolean closed;
 
-	private WinRate(OrtEnvironment env, OrtSession session, Map<String, String> metadata, String name) {
+	private WinRate(OrtEnvironment env, OrtSession session, Map<String, String> metadata, String name,
+			WinCalibration calibration, String calibrationProblem) {
 		this.env = env;
 		this.session = session;
 		this.metadata = metadata;
 		this.name = name;
+		this.calibration = calibration;
+		this.calibrationProblem = calibrationProblem;
 	}
 
 	/** 이 플랫폼에서 ONNX Runtime 을 쓸 수 있는가 ({@link OnnxScorer#isAvailable()} 과 같다). */
@@ -81,7 +92,8 @@ public final class WinRate implements AutoCloseable {
 	}
 
 	/**
-	 * ONNX Runtime 이 정한 수의 연산 스레드로 불러온다.
+	 * ONNX Runtime 이 정한 수의 연산 스레드로 불러온다. 모델 옆에 그 모델의 보정 파일이 있으면 붙인다(클래스 설명). 보정
+	 * 파일이 다른 모델의 것이거나 읽을 수 없으면 붙이지 않고 그 이유를 {@link #calibrationProblem()} 에 남긴다(예외는 없다).
 	 *
 	 * @throws OrtException             파일을 읽을 수 없거나 ONNX 모델이 아닐 때
 	 * @throws IllegalArgumentException 꼬리표가 없거나 버전이 맞지 않을 때, 입력·출력이 MODEL_IO.md 9장과 다를 때
@@ -124,7 +136,16 @@ public final class WinRate implements AutoCloseable {
 			requireFloatTensor(session.getInputInfo(), INPUT_P2_FEATURES, FEATURES_SHAPE);
 			requireFloatTensor(session.getOutputInfo(), OUTPUT, OUTPUT_SHAPE);
 			String stage = meta.getOrDefault(OnnxScorer.KEY_STAGE, "?");
-			return new WinRate(env, session, meta, "winprob:" + model.getFileName() + "(" + stage + ")");
+			WinCalibration calibration = null;
+			String problem = null;
+			try {
+				calibration = WinCalibration.forModel(model);
+			} catch (IOException | RuntimeException e) { // 보정층이 없어도 막대는 모델 출력으로 그린다
+				problem = WinCalibration.fileFor(model).getFileName() + ": " + e.getMessage();
+				System.err.println("승률 보정층을 쓰지 않음(모델 출력을 그대로 씀): " + problem);
+			}
+			return new WinRate(env, session, meta, "winprob:" + model.getFileName() + "(" + stage + ")", calibration,
+					problem);
 		} catch (RuntimeException | OrtException e) {
 			closeQuietly(session);
 			throw e;
@@ -212,6 +233,31 @@ public final class WinRate implements AutoCloseable {
 	}
 
 	/**
+	 * 승률 막대에 보이는 P1 승률: 모델 출력 {@link #p1Win(PlayerState, PlayerState)} 를 보정층으로 고친 값(TRAINING.md
+	 * 10.12). 보정층은 두 상태에 복사해 둔 블록 수({@link PlayerState#pieces()})와 판 시간을 쓴다. 보정층이 없거나(파일이
+	 * 없거나 이 모델의 것이 아님) 어느 한쪽의 블록 수를 모르면({@code pieces() < 0}) 모델 출력 그대로다.
+	 *
+	 * @param timeMs 판 시작부터 흐른 게임 시간 ms. 두 상태를 복사한 틱의 {@code TimedMatch.time()} 이다
+	 */
+	public double p1Win(PlayerState p1, PlayerState p2, long timeMs) {
+		double p = p1Win(p1, p2);
+		return calibration == null ? p : calibration.apply(p, p1.pieces(), p2.pieces(), timeMs);
+	}
+
+	/**
+	 * 두 게임의 지금 상태에서 보정한 P1 승률. 어느 한쪽이라도 끝났으면 {@link #p1Win(GameModel, GameModel)} 처럼 결과를
+	 * 돌려준다(보정하지 않음). 게임을 진행하는 스레드에서 부른다.
+	 *
+	 * @param timeMs 판 시작부터 흐른 게임 시간 ms ({@code TimedMatch.time()})
+	 */
+	public double p1Win(GameModel p1, GameModel p2, long timeMs) {
+		if (p1.isOver() || p2.isOver()) {
+			return p1Win(p1, p2);
+		}
+		return p1Win(PlayerState.of(p1), PlayerState.of(p2), timeMs);
+	}
+
+	/**
 	 * 상태 쌍 N 개를 한 번에 계산한다. {@code p1.get(i)} 와 {@code p2.get(i)} 가 한 쌍이다.
 	 *
 	 * @throws IllegalStateException 닫힌 모델이거나 실행에 실패했을 때, 출력이 [N, 1] 의 확률이 아닐 때
@@ -267,6 +313,16 @@ public final class WinRate implements AutoCloseable {
 	/** 모델 꼬리표 전체. */
 	public Map<String, String> metadata() {
 		return metadata;
+	}
+
+	/** 붙인 보정층, 없으면 null. */
+	public WinCalibration calibration() {
+		return calibration;
+	}
+
+	/** 모델 옆에 보정 파일이 있었지만 쓰지 못한 이유, 아니면(붙였거나 파일이 없음) null. */
+	public String calibrationProblem() {
+		return calibrationProblem;
 	}
 
 	public String name() {

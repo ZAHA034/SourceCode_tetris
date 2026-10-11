@@ -6,20 +6,36 @@ package kr.ac.jbnu.se.tetris.core;
  */
 public final class Locking {
 
+	/** 지운 줄이 없을 때 쓰는 빈 배열 (밖으로는 언제나 복사본을 준다). */
+	private static final int[] NO_ROWS = new int[0];
+	private static final int[][] NO_CODES = new int[0][];
+
 	/** 고정 결과. */
 	public static final class Outcome {
+		private final PieceType type;
 		private final Spin spin;
 		private final boolean lockOut;
 		private final int lines;
 		private final boolean perfectClear;
 		private final int[][] cells;
+		private final int[] clearedRows;
+		private final int[][] clearedCodes;
 
-		Outcome(Spin spin, boolean lockOut, int lines, boolean perfectClear, int[][] cells) {
+		Outcome(PieceType type, Spin spin, boolean lockOut, int lines, boolean perfectClear, int[][] cells,
+				int[] clearedRows, int[][] clearedCodes) {
+			this.type = type;
 			this.spin = spin;
 			this.lockOut = lockOut;
 			this.lines = lines;
 			this.perfectClear = perfectClear;
 			this.cells = cells;
+			this.clearedRows = clearedRows;
+			this.clearedCodes = clearedCodes;
+		}
+
+		/** 고정한 블록의 종류. */
+		public PieceType type() {
+			return type;
 		}
 
 		/** 1단계 T-spin 판정. */
@@ -44,11 +60,22 @@ public final class Locking {
 
 		/** 고정한 칸 4개 {행, 열}의 복사본. */
 		public int[][] cells() {
-			int[][] copy = new int[cells.length][];
-			for (int i = 0; i < cells.length; i++) {
-				copy[i] = cells[i].clone();
-			}
-			return copy;
+			return copy(cells);
+		}
+
+		/** 고정한 칸 4개 {행, 열}의 복사본 (줄을 지우기 전의 자리). {@link #cells()} 와 같다. */
+		public int[][] placedCells() {
+			return copy(cells);
+		}
+
+		/** 4단계에서 지운 줄의 행 번호 (지우기 전의 보드 행, 오름차순). 지운 줄이 없으면 빈 배열. 길이는 {@link #lines()}. */
+		public int[] clearedRows() {
+			return clearedRows.clone();
+		}
+
+		/** 지운 줄마다 지우기 직전의 칸 값 {@code [줄][열]} (열 10개, {@link #clearedRows()} 와 같은 차례). 화면 효과용. */
+		public int[][] clearedCodes() {
+			return copy(clearedCodes);
 		}
 	}
 
@@ -67,16 +94,66 @@ public final class Locking {
 			}
 		}
 		if (allHidden) {
-			return new Outcome(spin, true, 0, false, cells);
+			return new Outcome(s.type(), spin, true, 0, false, cells, NO_ROWS, NO_CODES);
+		}
+		// 지울 줄과 그 칸 값을 지우기 전에 적어 둔다(화면 효과용). 규칙에는 쓰지 않고, 줄이 없으면 아무것도 만들지 않는다.
+		int[] rows = fullRows(grid);
+		int[][] codes = NO_CODES;
+		if (rows.length > 0) {
+			codes = new int[rows.length][Grid.WIDTH];
+			for (int i = 0; i < rows.length; i++) {
+				for (int c = 0; c < Grid.WIDTH; c++) {
+					codes[i][c] = grid.get(rows[i], c);
+				}
+			}
 		}
 		int lines = grid.clearFullLines();
 		boolean perfectClear = lines > 0 && grid.isEmpty();
-		return new Outcome(spin, false, lines, perfectClear, cells);
+		return new Outcome(s.type(), spin, false, lines, perfectClear, cells, rows, codes);
 	}
 
 	/** RULES 11: 블록 아웃. 스폰 위치에 들어갈 수 없으면 true. */
 	public static boolean isBlockOut(Grid grid, PieceType type) {
 		PieceState s = PieceState.spawn(type);
 		return !grid.fits(type, s.rotation(), s.x(), s.y());
+	}
+
+	/** 가득 찬 줄의 행 번호 (오름차순). {@link Grid#clearFullLines()} 가 지울 줄과 같다. 없으면 공유하는 빈 배열. */
+	private static int[] fullRows(Grid grid) {
+		int n = 0;
+		int mask = 0; // 행 24개라 int 하나에 들어간다
+		for (int r = 0; r < Grid.HEIGHT; r++) {
+			if (full(grid, r)) {
+				mask |= 1 << r;
+				n++;
+			}
+		}
+		if (n == 0) {
+			return NO_ROWS;
+		}
+		int[] rows = new int[n];
+		for (int r = 0, i = 0; r < Grid.HEIGHT; r++) {
+			if ((mask & 1 << r) != 0) {
+				rows[i++] = r;
+			}
+		}
+		return rows;
+	}
+
+	private static boolean full(Grid grid, int row) {
+		for (int c = 0; c < Grid.WIDTH; c++) {
+			if (grid.get(row, c) == Grid.EMPTY) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static int[][] copy(int[][] a) {
+		int[][] out = new int[a.length][];
+		for (int i = 0; i < a.length; i++) {
+			out[i] = a[i].clone();
+		}
+		return out;
 	}
 }
