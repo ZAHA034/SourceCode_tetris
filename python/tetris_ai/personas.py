@@ -1,8 +1,9 @@
 """페르소나 학습 (docs/TRAINING.md 9장, 단계 B): AI 표, 단계 A 가중치에서 시작하기, 리그 대전 계획, 내보내기, 지표.
 
 AI 12 개(스타일 원형 4 개 + 원형 가중치를 디리클레 비율로 섞은 8 개)가 가치망 하나를 공유하고 AI 마다 임베딩을 학습한다.
-학습 루프(tools/train_personas.py)와 분석(tools/analyze_personas.py)이 함께 쓴다. 군집 분석은 persona_analysis.py 에 있다.
-Java 대전 러너를 부르는 도구(rel, rmtree, run_java)는 runner.py 에 있고, 여기서 다시 내보낸다.
+p05(runs/p05-design)부터는 원형을 복제(replicas)하고 스타일 보상이 없는 중립 AI(n_neutral)를 둘 수 있다. 기본값이면 표는
+예전과 같다. 학습 루프(tools/train_personas.py)와 분석(tools/analyze_personas.py)이 함께 쓴다. 군집 분석은
+persona_analysis.py 에 있다. Java 대전 러너를 부르는 도구(rel, rmtree, run_java)는 runner.py 에 있고, 여기서 다시 내보낸다.
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ ROOT = Path(__file__).resolve().parents[2]
 BASELINE = "baseline"
 REFERENCE = "reference"  # 분석의 고정 상대 이름 (TRAINING.md 9.5)
 ARCHETYPE_NAMES = ("attacker", "defender", "tspin", "combo")
+NEUTRAL = "neutral"  # 스타일 보상이 없는 AI 의 라벨 (p05 의 비교 기준)
+LABELS = (*ARCHETYPE_NAMES, NEUTRAL)  # 분석에서 쓰는 라벨 번호의 순서
 EMBEDDING = "embedding.weight"
 PAST_SEP = "@gen-"  # 이전 세대 모델의 이름: <AI>@gen-<세대>
 EVAL_SEED0 = 900001  # 평가 시드 (TRAINING.md 8장)
@@ -40,6 +43,9 @@ DEFAULTS: dict = dict(
     n_mix=8,
     mix_alpha=1.0,
     mix_seed=0,
+    replicas=1,  # 원형마다 AI 수 (p05: 2. 같은 보상의 복제가 임베딩에서 모이는지 본다)
+    n_neutral=0,  # 스타일 보상 없는 중립 AI 수 (p05: 2)
+    center_style=0,  # 1 이면 세대마다 AI 별 즉시 보상의 블록당 평균을 빼고 λ-리턴을 만든다 (train_personas.center_rewards)
     matches=1024,
     max_turns=1000,
     threads=3,
@@ -113,8 +119,8 @@ class Persona:
     """학습하는 AI 하나."""
 
     name: str  # AI 이름 (기록의 players[].ai, 꼬리표 tetris.persona)
-    label: str  # 비율이 가장 큰 원형 (분석에서 비교하는 설계 의도)
-    ratios: tuple[float, ...]  # 원형 4 개의 비율 (ARCHETYPE_NAMES 순서, 합 1)
+    label: str  # 비율이 가장 큰 원형 (분석에서 비교하는 설계 의도). 중립 AI 는 NEUTRAL
+    ratios: tuple[float, ...]  # 원형 4 개의 비율 (ARCHETYPE_NAMES 순서, 합 1. 중립 AI 는 모두 0)
     weights: tuple[float, ...]  # 보상 가중치 (net.REWARD_TERMS 순서)
 
     def to_json(self) -> dict:
@@ -139,19 +145,58 @@ def mixture_ratios(n: int, alpha: float, seed: int) -> np.ndarray:
     return np.random.default_rng(seed).dirichlet(np.full(len(ARCHETYPE_NAMES), float(alpha)), size=n)
 
 
-def make_personas(archetypes: dict[str, dict[str, float]], n_mix: int, alpha: float, seed: int) -> list[Persona]:
-    """AI 표: 원형 4 개(자기 원형 비율 1) 다음에 섞은 AI n_mix 개(mix01, mix02, …). 보상 가중치 = 비율 @ 원형 표."""
+def replica_name(base: str, r: int) -> str:
+    """복제 r 번(0 부터)의 이름: 0 이면 base, 1 이면 base_b, 2 이면 base_c, …"""
+    return base if r == 0 else f"{base}_{chr(ord('a') + r)}"
+
+
+def make_personas(archetypes: dict[str, dict[str, float]], n_mix: int, alpha: float, seed: int, replicas: int = 1,
+                  n_neutral: int = 0) -> list[Persona]:
+    """AI 표: 원형 4 개(자기 원형 비율 1)를 replicas 번(attacker, defender, tspin, combo, attacker_b, …), 다음에 중립
+    n_neutral 개(neutral, neutral_b, …; 비율 0, 가중치 0), 다음에 섞은 AI n_mix 개(mix01, mix02, …).
+    보상 가중치 = 비율 @ 원형 표. 기본값(replicas 1, n_neutral 0)이면 예전 표와 같다."""
+    if replicas < 1 or n_neutral < 0 or n_mix < 0:
+        raise ValueError(f"replicas ≥ 1, n_neutral ≥ 0, n_mix ≥ 0 이어야 함: {replicas}, {n_neutral}, {n_mix}")
     table = archetype_matrix(archetypes)
-    ratios = np.concatenate([np.eye(len(ARCHETYPE_NAMES)), mixture_ratios(n_mix, alpha, seed)])
-    names = [*ARCHETYPE_NAMES, *(f"mix{i + 1:02d}" for i in range(n_mix))]
-    return [
-        Persona(name, ARCHETYPE_NAMES[int(np.argmax(r))], tuple(float(x) for x in r), tuple(float(x) for x in r @ table))
-        for name, r in zip(names, ratios)
-    ]
+    eye = np.eye(len(ARCHETYPE_NAMES))
+    out = [Persona(replica_name(a, r), a, tuple(float(x) for x in eye[j]), tuple(float(x) for x in eye[j] @ table))
+           for r in range(replicas) for j, a in enumerate(ARCHETYPE_NAMES)]
+    zero_r, zero_w = (0.0,) * len(ARCHETYPE_NAMES), (0.0,) * len(netlib.REWARD_TERMS)
+    out += [Persona(replica_name(NEUTRAL, r), NEUTRAL, zero_r, zero_w) for r in range(n_neutral)]
+    for i, r in enumerate(mixture_ratios(n_mix, alpha, seed)):
+        out.append(Persona(f"mix{i + 1:02d}", ARCHETYPE_NAMES[int(np.argmax(r))], tuple(float(x) for x in r),
+                           tuple(float(x) for x in r @ table)))
+    return out
 
 
 def personas_from_config(cfg: dict) -> list[Persona]:
-    return make_personas(cfg["archetypes"], cfg["n_mix"], cfg["mix_alpha"], cfg["mix_seed"])
+    """실행 설정의 AI 표. replicas·n_neutral 이 없는 옛 설정(p01~p04)은 1·0 이다."""
+    return make_personas(cfg["archetypes"], cfg["n_mix"], cfg["mix_alpha"], cfg["mix_seed"], int(cfg.get("replicas", 1)),
+                         int(cfg.get("n_neutral", 0)))
+
+
+def same_table(a: list[dict], b: list[dict], rel_tol: float = 1e-12) -> bool:
+    """AI 표 두 개(Persona.to_json 의 목록, 예: personas.json 이나 체크포인트의 personas)가 같은가.
+
+    이름·라벨·비율이 같고, 보상 가중치는 한쪽에 없는 항목을 0 으로 보아 같으면 참이다. 보상 항목을 끝에 더하기 전에
+    만든 표(p01~p04, 항목 10 개)도 지금 표와 같다고 본다. 실수는 상대 오차 rel_tol 까지 같다고 본다(행렬 곱의 순서만
+    다른 경우).
+    """
+
+    def close(x: float, y: float) -> bool:
+        return abs(float(x) - float(y)) <= rel_tol * max(1.0, abs(float(x)), abs(float(y)))
+
+    if len(a) != len(b):
+        return False
+    for p, q in zip(a, b):
+        if p["name"] != q["name"] or p["label"] != q["label"] or len(p["ratios"]) != len(q["ratios"]):
+            return False
+        if not all(close(x, y) for x, y in zip(p["ratios"], q["ratios"])):
+            return False
+        wp, wq = p["weights"], q["weights"]
+        if not all(close(wp.get(k, 0.0), wq.get(k, 0.0)) for k in set(wp) | set(wq)):
+            return False
+    return True
 
 
 def weight_matrix(personas: list[Persona]) -> torch.Tensor:

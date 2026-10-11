@@ -35,8 +35,10 @@ STAT_MAX_HEIGHT = 20
 STAT_TOTAL_HOLES = 21
 STAT_BUMPINESS = 22
 
-# 보상 항목 (TRAINING.md 4.3). 순서가 가중치 벡터의 순서다. 뒤의 넷은 10-04 에 더했다(앞 여섯의 순서는 그대로).
-REWARD_TERMS = ("attack", "tspin", "tetris", "combo", "height", "holes", "survive", "garbage_rise", "pending", "danger")
+# 보상 항목 (TRAINING.md 4.3). 순서가 가중치 벡터의 순서다. survive~danger 넷은 10-04, single·combo_len 둘은 10-06(p05)에
+# 끝에 더했다(앞 항목의 순서는 그대로). 가중치가 없는 항목은 0 이라 옛 실행(p01~p04)의 보상은 그대로다.
+REWARD_TERMS = ("attack", "tspin", "tetris", "combo", "height", "holes", "survive", "garbage_rise", "pending", "danger",
+                "single", "combo_len")
 DANGER_HEIGHT = 12  # 위험 높이 항목이 0 보다 커지는 최고 높이 (TRAINING.md 4.3)
 GARBAGE_RISE_MAX = 8  # 한 번의 고정에서 올라오는 가비지 줄 수의 상한 (RULES 10.3)
 
@@ -106,6 +108,8 @@ def reward_terms(features: torch.Tensor, stats: torch.Tensor) -> torch.Tensor:
     콤보 클리어: 줄을 지웠고 배치 뒤 콤보가 1 이상(features 의 값은 combo + 1 이므로 2 이상).
     가비지 상승: 이번 고정에서 가비지가 올라오면(features[47]) 대기열 앞에서 최대 8 줄이 올라온다(RULES 10.3).
     남은 대기 가비지: 상쇄하고 올라온 뒤에도 대기열에 남는 줄 수.
+    싱글: 한 줄만 지운 배치(T-spin 싱글 포함). p05 공격 원형이 '한 번에 크게 지우기'를 하도록 음수 가중치로 쓴다.
+    콤보 길이: 줄을 지운 배치의 배치 뒤 콤보 수(연속의 첫 클리어 0, 둘째 1, …). 줄을 못 지우면 0.
     """
     lines = features[:, LINES]
     attack = features[:, ATTACK]
@@ -121,7 +125,10 @@ def reward_terms(features: torch.Tensor, stats: torch.Tensor) -> torch.Tensor:
     garbage_rise = features[:, GARBAGE_RISES] * pending.clamp(max=GARBAGE_RISE_MAX)
     remaining = pending - garbage_rise
     danger = (stats[:, STAT_MAX_HEIGHT] - DANGER_HEIGHT).clamp(min=0) / (HEIGHT - DANGER_HEIGHT)
-    return torch.stack([attack, tspin, tetris, combo, height, holes, survive, garbage_rise, remaining, danger], dim=1)
+    single = (lines == 1).to(features.dtype)
+    combo_len = torch.where(lines > 0, (combo_plus_one - 1).clamp(min=0), torch.zeros_like(lines))
+    return torch.stack([attack, tspin, tetris, combo, height, holes, survive, garbage_rise, remaining, danger, single,
+                        combo_len], dim=1)
 
 
 def _scale(n: int, pairs: dict[int, float]) -> torch.Tensor:

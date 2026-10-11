@@ -7,6 +7,8 @@
 세대 0 은 단계 A 체크포인트에서 임베딩만 12 행으로 늘린 모델이다(학습 전, 내보내기만 한다). 세대 g 의 대전은 세대 g-1
 모델이 두고, 그 기록으로 학습해 세대 g 모델을 만든다. 설정은 기본값(tetris_ai.personas.DEFAULTS) ← --config 파일 ←
 명령행 인자 순서로 덮어쓴다. 결과는 runs/<run>/ 에 남는다 (git 제외).
+p05 설정(runs/p05-design/configs)은 원형 복제(replicas)·중립 AI(n_neutral)·보상 중심 빼기(center_style)를 켠다.
+기본값이면 p01~p04 와 같은 학습이다.
 
     config.json, personas.json        실행 설정(원형 가중치 포함)과 AI 표
     log.csv, train.log                세대마다 한 줄 요약과 자세한 기록
@@ -90,6 +92,26 @@ def r4(x: float) -> float | int | str:
     return int(x) if isinstance(x, (int, np.integer)) else round(float(x), 5)
 
 
+def center_rewards(rews: np.ndarray, ai: np.ndarray, starts: np.ndarray, n_ai: int) -> np.ndarray:
+    """AI 마다 즉시 보상의 블록당 평균을 빼 그 자리에서 고치고(p05 의 center_style), 평균 [n_ai] 를 돌려준다.
+
+    블록마다 받는 스타일 보상은 판 길이에 비례해 쌓이므로, 평균이 음수인 AI(수비)는 판을 빨리 끝내고 양수인 AI(콤보)는
+    판을 끌 유인을 받는다(p05 가중치로 p04 학습 대전을 계산하면 한 판 합이 수비 −1.50, 콤보 +1.03 으로 승패보다 크다,
+    runs/p05-design/calib). 평균을 빼면 한 판 합에서 판 길이에 비례하는 몫이 없어진다.
+    평균은 λ-리턴에 들어가는 표본으로만 낸다: 궤적의 첫 표본의 보상은 목표에 쓰이지 않는다(train.lambda_returns 는
+    G_t 에 R(x_{t+1}) 을 쓴다). 표본이 없는 AI 는 0 을 뺀다. 고르는 점수(내보내는 ScoreModule)에는 원래 가중치가 그대로
+    들어간다. 결정 안의 모든 후보에 같은 상수를 더해도 고르는 배치는 바뀌지 않는다.
+    """
+    used = np.ones(len(rews), dtype=bool)
+    used[np.asarray(starts, dtype=np.int64)] = False
+    ai = np.asarray(ai, dtype=np.int64)
+    sums = np.bincount(ai[used], weights=rews[used].astype(np.float64), minlength=n_ai)
+    counts = np.bincount(ai[used], minlength=n_ai)
+    centers = np.where(counts > 0, sums / np.maximum(counts, 1), 0.0)
+    rews -= centers[ai].astype(rews.dtype)
+    return centers
+
+
 def load_gen(gen_dir: Path, ai_index: dict[str, int]) -> tuple[Dataset, list[tuple]]:
     """세대 기록에서 지금 세대 AI 가 둔 쪽의 궤적. (학습 자료, [(궤적, 상대 이름)])."""
     files = sorted((gen_dir / "matches").glob("*.jsonl.gz"))
@@ -153,12 +175,12 @@ def evaluate(cfg: dict, run: str, gen: int, run_dir: Path, personas: list[pl.Per
 
 
 def save_state(run_dir: Path, gen: int, net: netlib.ValueNet, opt: torch.optim.Optimizer, personas: list[pl.Persona],
-               cfg: dict) -> np.ndarray:
-    """체크포인트와 임베딩 기록을 남기고 임베딩 [AI 수, 8] 을 돌려준다."""
+               cfg: dict, extra: dict | None = None) -> np.ndarray:
+    """체크포인트와 임베딩 기록을 남기고 임베딩 [AI 수, 8] 을 돌려준다. extra 는 체크포인트에 더 넣을 값."""
     path = checkpoint_path(run_dir, gen)
     path.parent.mkdir(parents=True, exist_ok=True)
     torch.save({"net": net.state_dict(), "optimizer": opt.state_dict(), "config": net.config, "gen": gen,
-                "personas": [p.to_json() for p in personas], "run_config": cfg}, path)
+                "personas": [p.to_json() for p in personas], "run_config": cfg, **(extra or {})}, path)
     emb = net.embedding.weight.detach().cpu().numpy().astype(np.float64)
     append_csv(run_dir / "embeddings.csv", ["gen", "ai", *(f"e{j}" for j in range(emb.shape[1]))],
                [{"gen": gen, "ai": p.name, **{f"e{j}": round(float(v), 6) for j, v in enumerate(emb[i])}}
@@ -228,8 +250,8 @@ def main() -> None:
     personas = pl.personas_from_config(cfg)
     table = {"personas": [q.to_json() for q in personas]}
     table_path = run_dir / "personas.json"
-    if start > 0 and json.loads(table_path.read_text(encoding="utf-8")) != table:
-        raise SystemExit("personas.json 이 설정으로 만든 AI 표와 다름 (원형 가중치나 섞는 시드가 바뀌었나?)")
+    if start > 0 and not pl.same_table(json.loads(table_path.read_text(encoding="utf-8"))["personas"], table["personas"]):
+        raise SystemExit("personas.json 이 설정으로 만든 AI 표와 다름 (원형 가중치, 섞는 시드, 복제·중립 수가 바뀌었나?)")
     table_path.write_text(json.dumps(table, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     names = [q.name for q in personas]
     ai_index = {name: i for i, name in enumerate(names)}
@@ -283,6 +305,7 @@ def main() -> None:
         ds = Dataset.concat([cache[k] for k in sorted(cache)])
         values = predict_values(net, ds, device)
         rews = rewards(ds, weights, device)
+        centers = center_rewards(rews, ds.ai, ds.starts, len(personas)) if cfg.get("center_style", 0) else None
         targets = lambda_returns(values, rews, ds.starts, ds.lengths, ds.outcomes, cfg["gamma"], cfg["lam"])
         lr = pl.learning_rate(cfg, gen)  # 학습률 일정 (TRAINING.md 9.3). 임베딩은 emb_lr_scale 배
         pl.set_learning_rates(opt, lr, cfg["weight_decay"], cfg["emb_lr_scale"])
@@ -296,7 +319,8 @@ def main() -> None:
             eval_rows = ai_rows(gen, gen, "eval", evaluate(cfg, args.run, gen, run_dir, personas), personas, weights)
         t3 = time.time()
 
-        emb = save_state(run_dir, gen, net, opt, personas, cfg)
+        emb = save_state(run_dir, gen, net, opt, personas, cfg,
+                         {"style_centers": centers.tolist()} if centers is not None else None)
         append_csv(run_dir / "ai_log.csv", AI_FIELDS, rows + eval_rows)
         styles = [r["style_per_game"] for r in rows if r["style_per_game"] != ""]
         base_outcomes = [t.outcome for t, opp in new_pairs if opp == pl.BASELINE]
@@ -324,6 +348,8 @@ def main() -> None:
             + " | 학습 대전 APP " + " ".join(f"{a[:3]}{by_ai[a]['app']}" for a in pl.ARCHETYPE_NAMES)
             + f", T-spin {by_ai['tspin']['tspin_rate']}, 콤보 {by_ai['combo']['combo_rate']}, "
             f"구멍 수비 {by_ai['defender']['holes_mean']} 공격 {by_ai['attacker']['holes_mean']}"
+            + (" | 뺀 블록당 보상 " + " ".join(f"{a[:3]}{centers[ai_index[a]]:+.4f}" for a in pl.ARCHETYPE_NAMES)
+               if centers is not None else "")
             + (f" | 평가 vs 기준 AI 승률 평균 {np.mean(eval_wins):.3f} (최저 {min(eval_wins):.3f}), {t3 - t2:.0f}초"
                if eval_wins else ""))
 

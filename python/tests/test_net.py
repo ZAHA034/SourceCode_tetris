@@ -124,6 +124,40 @@ class RewardTermsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             netlib.style_weights({"stall": 1.0})
 
+    def test_single_and_combo_len_terms(self) -> None:
+        # (줄, 공격, B2B, 배치 뒤 콤보) → (싱글, 콤보 길이). 콤보 길이는 줄을 지운 배치의 배치 뒤 콤보 수다.
+        cases = [
+            ((1, 1, False, 0), (1, 0)),  # 연속의 첫 클리어(싱글)
+            ((1, 3, False, 2), (1, 2)),  # 연속 셋째 클리어
+            ((2, 4, True, 0), (0, 0)),  # TSD 는 싱글이 아니다
+            ((1, 2, True, 0), (1, 0)),  # T-spin 싱글도 싱글이다
+            ((0, 0, False, -1), (0, 0)),  # 줄 없는 배치
+            ((0, 0, False, 2), (0, 0)),  # 줄을 못 지우면 콤보 값이 남아 있어도 0
+            ((4, 4, True, 3), (0, 3)),  # 테트리스로 이은 연속
+        ]
+        for (lines, attack, b2b, combo), want in cases:
+            t = self.terms(lines=lines, attack=attack, b2b=b2b, combo=combo)
+            self.assertEqual((t["single"], t["combo_len"]), want, (lines, attack, b2b, combo))
+        self.assertEqual(self.terms(lines=2, attack=4, b2b=True, combo=0)["tspin"], 1)
+        t = self.terms(lines=1, attack=2, b2b=True, combo=0)
+        self.assertEqual((t["single"], t["tspin"]), (1, 1))
+
+    def test_new_terms_keep_old_rewards(self) -> None:
+        # p05 의 두 항목은 끝에 붙었다. 앞 10 개의 순서는 그대로이고 원형 가중치의 새 항목은 0 이라, 옛 실행(p01~p04)의
+        # 보상이 같다.
+        self.assertEqual(netlib.REWARD_TERMS[:10], ("attack", "tspin", "tetris", "combo", "height", "holes", "survive",
+                                                    "garbage_rise", "pending", "danger"))
+        self.assertEqual(netlib.REWARD_TERMS[10:], ("single", "combo_len"))
+        rng = np.random.default_rng(0)
+        f = torch.from_numpy(rng.integers(-1, 5, (64, FEATURES)).astype(np.float32))
+        b = torch.from_numpy((rng.random((64, 24, 10)) < 0.3).astype(np.float32))
+        terms = netlib.reward_terms(f, netlib.board_stats(b))
+        self.assertEqual(tuple(terms.shape), (64, 12))
+        for name in netlib.ARCHETYPES:
+            w = netlib.style_weights(name)
+            self.assertEqual(w[10:].abs().sum().item(), 0)
+            torch.testing.assert_close(terms @ w, terms[:, :10] @ w[:10], rtol=0, atol=1e-7)
+
 
 @unittest.skipIf(torch is None, "PyTorch 가 없음")
 class LambdaReturnTest(unittest.TestCase):
@@ -178,6 +212,33 @@ class ExportTest(unittest.TestCase):
                     want = module(*(torch.from_numpy(inputs[k]) for k in netlib.INPUT_NAMES)).numpy()
                 self.assertEqual(got.shape, (n, 1))
                 np.testing.assert_allclose(got, want, atol=1e-5, rtol=1e-5)
+
+    def test_onnx_new_reward_terms(self) -> None:
+        # p05 가중치(싱글 −0.06, 콤보 길이 0.04 등)를 넣어 내보낸 모델이 손 계산과 같은 즉시 보상을 낸다.
+        # 학습 전 신경망은 V = 0 이므로 점수 = R + 0.05·H 다.
+        import onnxruntime as ort
+
+        torch.manual_seed(0)
+        net = netlib.ValueNet(n_ai=1)
+        weights = netlib.style_weights({"attack": 0.015, "tetris": 0.2, "single": -0.06, "combo": 0.01, "combo_len": 0.04})
+        module = netlib.ScoreModule(net, 0, weights, gamma=1.0, prior_weight=0.05).eval()
+        rows = [(1, 1, False, 0), (1, 3, False, 2), (4, 4, True, 3), (2, 4, True, 0), (0, 0, False, -1)]
+        f = np.zeros((len(rows), FEATURES), np.float32)
+        for i, (lines, attack, b2b, combo) in enumerate(rows):
+            f[i, LINES], f[i, ATTACK], f[i, B2B], f[i, COMBO] = lines, attack, float(b2b), combo + 1
+        # 싱글 −0.06 + 공격 0.015: 첫째 −0.045, 둘째 −0.06 + 0.045 + 콤보 0.01 + 길이 2 × 0.04 = 0.075,
+        # 테트리스 0.2 + 공격 0.06 + 콤보 0.01 + 길이 3 × 0.04 = 0.39, TSD 공격 0.06, 빈 배치 0
+        want_r = np.array([-0.045, 0.075, 0.39, 0.06, 0.0], np.float32)
+        inputs = {"board": np.zeros((len(rows), 24, 10), np.float32), "features": f,
+                  "opp_board": np.zeros((len(rows), 24, 10), np.float32),
+                  "opp_features": np.zeros((len(rows), OPP_FEATURES), np.float32)}
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "m.onnx"
+            netlib.export_onnx(module, path, {"tetris.persona": "attacker", "tetris.stage": "gen-000"})
+            (got,) = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"]).run(["value"], inputs)
+        with torch.no_grad():
+            h = netlib.baseline_score(torch.from_numpy(f), netlib.board_stats(torch.from_numpy(inputs["board"])))
+        np.testing.assert_allclose(got[:, 0] - 0.05 * h[:, 0].numpy(), want_r, atol=1e-6)
 
 
 if __name__ == "__main__":

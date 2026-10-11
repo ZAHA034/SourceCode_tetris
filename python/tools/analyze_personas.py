@@ -3,9 +3,10 @@
     python python/tools/analyze_personas.py --run p01 --gen 15
     python python/tools/analyze_personas.py --run p01 --gen 0 --no-export     # 대조: 학습 전(임베딩은 잡음뿐)
     python python/tools/analyze_personas.py --run p01 --trend                 # 대전 없이 세대마다 임베딩 ~ 비율 순위 상관
+    python python/tools/analyze_personas.py --run p05a --gen 30 --seed0 980001 --tag confirm --no-export   # 안 쓴 시드
 
 AI 마다 그 세대 모델로 고정 상대(단계 A 모델)와 고정 시드에서 자리를 바꿔 두 판씩 둔다(양쪽 τ = 0). 결과는
-runs/<run>/analysis/gen-XXX/ 에 남는다.
+runs/<run>/analysis/gen-XXX/ 에 남는다(--tag 를 주면 gen-XXX-<tag>/). 라벨 번호는 personas.LABELS 순서다(중립 AI 포함).
 
     plan.json, matches/   고정 상대와 둔 대전 (--reuse 면 있는 기록을 다시 쓴다)
     metrics.csv           AI 별 지표와 부트스트랩 표준오차(se_*)
@@ -105,7 +106,10 @@ def main() -> None:
     p.add_argument("--run", required=True, help="페르소나 실행 이름 (runs/<run>)")
     p.add_argument("--gen", type=int, default=None, help="분석할 세대 (기본: 마지막 체크포인트)")
     p.add_argument("--reference", default="runs/r01/models/value_ai00_gen-038.onnx", help="고정 상대 모델 (저장소 기준)")
-    p.add_argument("--seeds", type=int, default=100, help=f"고정 시드 수 ({pl.ANALYSIS_SEED0} 부터), AI 마다 2 배의 판")
+    p.add_argument("--seeds", type=int, default=100, help="고정 시드 수 (--seed0 부터), AI 마다 2 배의 판")
+    p.add_argument("--seed0", type=int, default=pl.ANALYSIS_SEED0,
+                   help=f"첫 시드 (기본 {pl.ANALYSIS_SEED0}). 세대를 고른 뒤의 최종 확인은 쓰지 않은 시드로")
+    p.add_argument("--tag", default=None, help="결과 폴더 꼬리: analysis/gen-XXX-<tag>/ (같은 세대를 다른 시드로 잴 때)")
     p.add_argument("--threads", type=int, default=None, help="Java 스레드 (기본: 실행 설정)")
     p.add_argument("--k", type=int, default=4, help="검증 분석과 게임용 파일의 군집 수 (기본: 원형 수 4)")
     p.add_argument("--boot", type=int, default=200, help="부트스트랩 횟수")
@@ -125,12 +129,14 @@ def main() -> None:
         return
     gen = latest_checkpoint_gen(run_dir) if args.gen is None else args.gen
     ckpt = torch.load(run_dir / "checkpoints" / f"gen-{gen:03d}.pt", map_location="cpu")
-    if [q.to_json() for q in personas] != ckpt["personas"]:
+    if not pl.same_table([q.to_json() for q in personas], ckpt["personas"]):
         raise SystemExit("체크포인트의 AI 표가 설정으로 만든 표와 다름")
+    if args.tag is not None and (not args.tag or any(c in args.tag for c in '/\\:*?"<>| ')):
+        raise SystemExit(f"--tag 는 폴더 이름에 쓸 수 있는 짧은 낱말이어야 함: {args.tag!r}")
     names = [q.name for q in personas]
     weights = pl.weight_matrix(personas)
     emb = ckpt["net"][pl.EMBEDDING].numpy().astype(np.float64)
-    out_dir = run_dir / "analysis" / f"gen-{gen:03d}"
+    out_dir = run_dir / "analysis" / (f"gen-{gen:03d}" + (f"-{args.tag}" if args.tag else ""))
     t0 = time.time()
 
     # 1. 행동 측정: AI 마다 고정 상대와 고정 시드 (TRAINING.md 9.5)
@@ -139,7 +145,7 @@ def main() -> None:
     missing = [m for m in models.values() if not (out_dir / m).exists()]
     if missing:
         raise SystemExit(f"모델 파일이 없음: {missing[:3]} … (정리된 세대인지 확인)")
-    seeds = range(pl.ANALYSIS_SEED0, pl.ANALYSIS_SEED0 + args.seeds)
+    seeds = range(args.seed0, args.seed0 + args.seeds)
     plan = pl.fixed_opponent_plan(models, pl.REFERENCE, pl.rel(reference, out_dir), seeds, args.run, gen,
                                   cfg["max_turns"], args.threads or cfg["threads"])
     if args.reuse and (out_dir / "matches").exists():
@@ -182,7 +188,7 @@ def main() -> None:
     emb_k = by_k[k]["kmeans"] if k in by_k else pa.kmeans(emb, k)[0]
     emb_g = by_k[k]["gmm"] if k in by_k else pa.gmm(emb, k)
     beh_k = beh_by_k[k]["kmeans"] if k in beh_by_k else pa.kmeans(z, k)[0]
-    labels = np.array([pl.ARCHETYPE_NAMES.index(q.label) for q in personas])
+    labels = np.array([pl.LABELS.index(q.label) for q in personas])
     ratios = np.array([q.ratios for q in personas])
     ratio_k, _ = pa.kmeans(ratios, k)
     emb_best = by_k[k_best]["kmeans"]
@@ -282,7 +288,7 @@ def main() -> None:
             + "\n", encoding="utf-8")
 
     report = {
-        "run": args.run, "gen": gen, "reference": args.reference, "seeds": [seeds.start, seeds.stop - 1],
+        "run": args.run, "gen": gen, "tag": args.tag, "reference": args.reference, "seeds": [seeds.start, seeds.stop - 1],
         "matches_per_ai": 2 * args.seeds, "summary": summary, "k": k, "best_k": k_best,
         "silhouette": {"embedding": [{key: r[key] for key in ("k", "kmeans_silhouette", "gmm_silhouette")} for r in emb_scan],
                        "behavior": [{key: r[key] for key in ("k", "kmeans_silhouette", "gmm_silhouette")} for r in beh_scan]},

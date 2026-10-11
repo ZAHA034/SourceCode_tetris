@@ -7,6 +7,8 @@ PyTorch 가 없으면 모두 건너뛰고, scikit-learn 이 없으면 군집 분
 
 from __future__ import annotations
 
+import copy
+import json
 import sys
 import tempfile
 import unittest
@@ -17,15 +19,20 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
+sys.path.insert(0, str(ROOT / "python" / "tools"))
 
 try:
     import torch
 
+    import persona_probe as probe
+    import persona_select as select
+    import persona_signatures as sig
+    import train_personas as tp
     from tetris_ai import net as netlib
     from tetris_ai import personas as pl
     from tetris_ai.model_io import ATTACK, B2B, COMBO, FEATURES, GARBAGE_RISES, LINES, OPP_FEATURES, PENDING
     from tetris_ai.records import Trajectory
-    from tetris_ai.train import Dataset, rewards
+    from tetris_ai.train import Dataset, lambda_returns, rewards
 except ImportError:  # 학습 도구를 설치하지 않은 PC
     torch = None
 
@@ -80,11 +87,83 @@ class PersonaTableTest(unittest.TestCase):
 
     def test_mixture_weights_hand_example(self) -> None:
         # 가중치 = 비율 @ 원형 표. SIMPLE 에서 비율 (r0, r1, r2, r3) 이면
-        # REWARD_TERMS(attack, tspin, tetris, combo, height, holes, 뒤의 넷) 순서로 (r0, 2·r2, 0, 4·r3, 0, −r1, 0, 0, 0, 0)
+        # REWARD_TERMS(attack, tspin, tetris, combo, height, holes, 뒤의 여섯) 순서로 (r0, 2·r2, 0, 4·r3, 0, −r1, 0 × 6)
         p = pl.make_personas(SIMPLE, 2, 1.0, 5)[5]
         r0, r1, r2, r3 = p.ratios
-        np.testing.assert_allclose(p.weights, [r0, 2 * r2, 0.0, 4 * r3, 0.0, -r1, 0.0, 0.0, 0.0, 0.0], atol=1e-12)
+        np.testing.assert_allclose(p.weights, [r0, 2 * r2, 0.0, 4 * r3, 0.0, -r1] + [0.0] * 6, atol=1e-12)
         np.testing.assert_allclose(p.ratios, pl.mixture_ratios(2, 1.0, 5)[1], atol=0)
+
+    def test_replicas_and_neutral(self) -> None:
+        # p05 표: 원형 4 개를 복제마다(이름 뒤 _b), 다음에 중립(비율·가중치 0), 다음에 섞은 AI
+        ps = pl.make_personas(SIMPLE, 0, 1.0, 0, replicas=2, n_neutral=2)
+        self.assertEqual([p.name for p in ps], ["attacker", "defender", "tspin", "combo", "attacker_b", "defender_b",
+                                                "tspin_b", "combo_b", "neutral", "neutral_b"])
+        self.assertEqual([p.label for p in ps], [*pl.ARCHETYPE_NAMES] * 2 + [pl.NEUTRAL] * 2)
+        for a, b in zip(ps[:4], ps[4:8]):  # 복제는 비율·가중치가 같다
+            self.assertEqual((a.ratios, a.weights), (b.ratios, b.weights))
+        self.assertEqual(ps[1].weights[netlib.REWARD_TERMS.index("holes")], -1.0)
+        for p in ps[8:]:
+            self.assertEqual(p.ratios, (0.0,) * 4)
+            self.assertEqual(p.weights, (0.0,) * len(netlib.REWARD_TERMS))
+        self.assertEqual(pl.weight_matrix(ps)[8:].abs().sum().item(), 0)
+        # 섞은 AI 는 중립 뒤에 오고, 비율은 복제·중립 수와 상관없다
+        mixed = pl.make_personas(SIMPLE, 3, 1.0, 5, replicas=2, n_neutral=1)
+        self.assertEqual([p.name for p in mixed[8:]], ["neutral", "mix01", "mix02", "mix03"])
+        self.assertEqual([p.ratios for p in mixed[9:]], [p.ratios for p in pl.make_personas(SIMPLE, 3, 1.0, 5)[4:]])
+        self.assertEqual([p.name for p in pl.make_personas(SIMPLE, 0, 1.0, 0, replicas=3)][8:], ["attacker_c", "defender_c",
+                                                                                                "tspin_c", "combo_c"])
+        with self.assertRaises(ValueError):
+            pl.make_personas(SIMPLE, 0, 1.0, 0, replicas=0)
+
+    @staticmethod
+    def old_table(archetypes: dict, n_mix: int, alpha: float, seed: int) -> list[dict]:
+        """p04 까지의 make_personas 를 그대로 옮긴 것(보상 항목 10 개). 옛 personas.json 의 모양이다."""
+        terms = netlib.REWARD_TERMS[:10]
+        table = np.array([[float(archetypes[a].get(t, 0.0)) for t in terms] for a in pl.ARCHETYPE_NAMES])
+        ratios = np.concatenate([np.eye(4), pl.mixture_ratios(n_mix, alpha, seed)])
+        names = [*pl.ARCHETYPE_NAMES, *(f"mix{i + 1:02d}" for i in range(n_mix))]
+        return [{"name": n, "label": pl.ARCHETYPE_NAMES[int(np.argmax(r))], "ratios": [float(x) for x in r],
+                 "weights": dict(zip(terms, (float(x) for x in r @ table)))} for n, r in zip(names, ratios)]
+
+    def test_default_table_matches_old_table(self) -> None:
+        # 기본값(복제 1, 중립 0)이면 p04 까지의 표와 같다. 옛 표(항목 10 개)와 비교해도 같다고 본다.
+        old = self.old_table(netlib.ARCHETYPES, 8, 1.0, 0)
+        ps = pl.make_personas(netlib.ARCHETYPES, 8, 1.0, 0)
+        new = [p.to_json() for p in ps]
+        self.assertEqual([p["name"] for p in new], [p["name"] for p in old])
+        self.assertTrue(pl.same_table(old, new))
+        self.assertTrue(pl.same_table(new, old))
+        self.assertTrue(all(p.weights[10:] == (0.0, 0.0) for p in ps))
+        for p, q in zip(new, old):  # 옛 항목의 값은 비트까지 같다
+            self.assertEqual({k: p["weights"][k] for k in q["weights"]}, q["weights"])
+            self.assertEqual(p["ratios"], q["ratios"])
+        # 하나라도 다르면 다른 표다
+        changes = [
+            lambda t: t[5]["weights"].__setitem__("danger", t[5]["weights"]["danger"] + 1e-6),
+            lambda t: t[0]["weights"].__setitem__("single", -0.06),  # 옛 표에 없는 항목이 0 이 아님
+            lambda t: t[2].__setitem__("name", "tspin_b"),
+            lambda t: t[4].__setitem__("label", "attacker"),
+            lambda t: t[7]["ratios"].__setitem__(1, t[7]["ratios"][1] + 1e-6),
+            lambda t: t.pop(),
+        ]
+        for change in changes:
+            t = copy.deepcopy(new)
+            change(t)
+            self.assertFalse(pl.same_table(old, t))
+            self.assertFalse(pl.same_table(t, old))
+
+    @unittest.skipUnless((ROOT / "runs" / "p04" / "personas.json").exists(), "runs/p04 가 없음 (git 제외)")
+    def test_p04_run_table_still_matches(self) -> None:
+        # 실제 p04 실행: 설정으로 다시 만든 표가 personas.json 과 체크포인트의 표와 같다 (이어 하기·분석이 그대로 된다)
+        run = ROOT / "runs" / "p04"
+        cfg = json.loads((run / "config.json").read_text(encoding="utf-8"))
+        self.assertNotIn("replicas", cfg)  # 옛 설정에는 새 키가 없다
+        table = [q.to_json() for q in pl.personas_from_config(cfg)]
+        self.assertEqual(len(table), 12)
+        self.assertTrue(pl.same_table(json.loads((run / "personas.json").read_text(encoding="utf-8"))["personas"], table))
+        ckpt_path = run / "checkpoints" / "gen-010.pt"
+        if ckpt_path.exists():
+            self.assertTrue(pl.same_table(torch.load(ckpt_path, map_location="cpu")["personas"], table))
 
     def test_unknown_term_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
@@ -106,6 +185,33 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual((cfg["threads"], cfg["eval_seeds"]), (base["threads"], base["eval_seeds"]))
         self.assertEqual((cfg["prior_weight"], cfg["lr_final"]), (0.01, 2e-5))
         self.assertEqual(ignored, ["eval_seeds", "threads"])
+
+    def test_p05_keys(self) -> None:
+        base = pl.default_config()
+        self.assertEqual((base["replicas"], base["n_neutral"], base["center_style"]), (1, 0, 0))  # 기본은 p04 와 같다
+        cfg, ignored = pl.merge_config(base, {"replicas": 2.0, "n_neutral": 2, "center_style": 1, "n_mix": 0,
+                                              "archetypes": {**SIMPLE, "attacker": {"single": -0.06, "tetris": 0.2}}})
+        self.assertEqual(ignored, [])
+        self.assertEqual([(cfg[k], type(cfg[k])) for k in ("replicas", "n_neutral", "center_style", "n_mix")],
+                         [(2, int), (2, int), (1, int), (0, int)])
+        names = [q.name for q in pl.personas_from_config(cfg)]
+        self.assertEqual(len(names), 10)
+        self.assertEqual(names[-2:], ["neutral", "neutral_b"])
+        old = {k: v for k, v in base.items() if k not in ("replicas", "n_neutral", "center_style")}  # p04 의 config.json
+        self.assertEqual(len(pl.personas_from_config(old)), 12)
+
+    @unittest.skipUnless((ROOT / "runs" / "p05-design" / "configs" / "p05a.json").exists(), "runs/p05-design 가 없음")
+    def test_p05_config_files(self) -> None:
+        # 파일럿 설정 두 개: 쓰지 않는 키는 설명(_note)뿐이고, 둘은 온도만 다르다
+        cfgs = {}
+        for name in ("p05a", "p05b"):
+            raw = json.loads((ROOT / "runs" / "p05-design" / "configs" / f"{name}.json").read_text(encoding="utf-8"))
+            cfgs[name], ignored = pl.merge_config(pl.default_config(), raw)
+            self.assertEqual(ignored, ["_note"])
+            ps = pl.personas_from_config(cfgs[name])
+            self.assertEqual([p.label for p in ps], [*pl.ARCHETYPE_NAMES] * 2 + [pl.NEUTRAL] * 2)
+        self.assertEqual((cfgs["p05a"]["temperature"], cfgs["p05b"]["temperature"]), (0.3, 0.2))
+        self.assertEqual({k for k in cfgs["p05a"] if cfgs["p05a"][k] != cfgs["p05b"][k]}, {"temperature"})
 
     def test_learning_rate_schedule(self) -> None:
         # 1e-4 에서 2e-5 까지 20 세대: 세대 1 = 1e-4, 세대 11 = 중간 6e-5, 세대 21 부터 2e-5
@@ -144,6 +250,178 @@ class PerAiRewardTest(unittest.TestCase):
             starts=np.array([0]), lengths=np.array([m]), outcomes=np.array([1.0], np.float32))
         got = rewards(ds, pl.weight_matrix(ps), torch.device("cpu"))
         np.testing.assert_allclose(got, [r for _, _, _, r in samples], atol=1e-7)
+
+
+@unittest.skipIf(torch is None, "PyTorch 가 없음")
+class StyleCenteringTest(unittest.TestCase):
+    """p05 의 center_style: AI 마다 즉시 보상의 블록당 평균을 빼고 λ-리턴을 만든다 (train_personas.center_rewards)."""
+
+    def test_hand_example(self) -> None:
+        # AI 0 의 판은 표본 0~2 다. 첫 표본(9)은 목표에 쓰이지 않으므로 평균은 (1 + 3) / 2 = 2. AI 1 의 판은 표본 3~4 → 4
+        rews = np.array([9, 1, 3, 5, 4], np.float32)
+        centers = tp.center_rewards(rews, np.array([0, 0, 0, 1, 1]), np.array([0, 3]), 2)
+        np.testing.assert_allclose(centers, [2.0, 4.0])
+        np.testing.assert_allclose(rews, [7, -1, 1, 1, 0])  # 그 자리에서 고친다
+        self.assertEqual(rews.dtype, np.float32)
+        # 표본이 없는 AI(0, 2)는 0 을 뺀다
+        rews = np.array([1.0, 2.0, 6.0], np.float32)
+        np.testing.assert_allclose(tp.center_rewards(rews, np.array([1, 1, 1]), np.array([0]), 3), [0.0, 4.0, 0.0])
+        np.testing.assert_allclose(rews, [-3.0, -2.0, 2.0])
+
+    def test_constant_reward_becomes_outcome_only(self) -> None:
+        # 블록마다 같은 보상(AI 0 은 +0.02, AI 1 은 −0.03)을 받으면, 중심을 뺀 λ-리턴은 승패만의 λ-리턴과 같다.
+        # 빼지 않으면 판이 길수록 쌓이는 몫이 남는다.
+        lengths = np.array([5, 9, 3])
+        starts = np.concatenate([[0], np.cumsum(lengths)[:-1]])
+        ai = np.repeat([0, 1, 0], lengths)
+        outcomes = np.array([1.0, -1.0, 1.0], np.float32)
+        values = np.random.default_rng(0).normal(0, 0.3, lengths.sum()).astype(np.float32)
+        rews = np.where(ai == 0, 0.02, -0.03).astype(np.float32)
+        raw = lambda_returns(values, rews, starts, lengths, outcomes, 1.0, 0.8)
+        want = lambda_returns(values, np.zeros_like(rews), starts, lengths, outcomes, 1.0, 0.8)
+        np.testing.assert_allclose(tp.center_rewards(rews, ai, starts, 2), [0.02, -0.03], rtol=1e-6)
+        np.testing.assert_allclose(lambda_returns(values, rews, starts, lengths, outcomes, 1.0, 0.8), want, atol=1e-6)
+        self.assertGreater(np.abs(raw - want).max(), 0.05)
+
+
+@unittest.skipIf(torch is None, "PyTorch 가 없음")
+class ProbeToolTest(unittest.TestCase):
+    """결정 단위 지표 도구(tools/persona_probe.py)의 부품."""
+
+    def test_choices_ties_and_padding(self) -> None:
+        # 결정 0: 후보 0~2 (점수 1, 3, 3 → 같으면 앞 후보 1), 결정 1: 후보 3 하나(나머지 칸은 패딩 −1), 결정 2: 후보 4, 5
+        scores = torch.tensor([1.0, 3.0, 3.0, -2.0, -5.0, -7.0])
+        pad = torch.tensor([[0, 1, 2], [3, -1, -1], [4, 5, -1]])
+        self.assertEqual(probe.choices(scores, pad).tolist(), [1, 3, 4])
+
+    def test_weight_vector(self) -> None:
+        w = probe.weight_vector({"attack": 0.5, "single": -0.06})  # 없는 항목(옛 표의 새 항목 등)은 0
+        self.assertEqual(tuple(w.shape), (len(netlib.REWARD_TERMS),))
+        self.assertAlmostEqual(w[netlib.REWARD_TERMS.index("single")].item(), -0.06, places=6)
+        self.assertEqual(w[netlib.REWARD_TERMS.index("combo_len")].item(), 0.0)
+        with self.assertRaises(SystemExit):
+            probe.weight_vector({"stall": 1.0})
+
+
+@unittest.skipIf(torch is None, "PyTorch 가 없음")
+class SignatureToolTest(unittest.TestCase):
+    """미리 정한 서명 확인 도구(tools/persona_signatures.py)의 부품."""
+
+    def test_paired_test(self) -> None:
+        parts = np.stack([sig.game_parts(t) for t in AnalysisTest.random_trajectories(30, seed=8)])
+        rel, p = sig.paired_test(parts, parts.copy(), "app", 1.0, 500, seed=0)
+        self.assertEqual(rel, 0.0)
+        self.assertGreater(p, 0.99)  # 섞어도 언제나 0 ≥ 0 → p = 1
+        more = parts.copy()
+        more[:, sig.IDX["attack"]] += 3  # 모든 판에서 공격 3 줄 더
+        rel, p = sig.paired_test(more, parts, "app", 1.0, 500, seed=0)
+        self.assertGreater(rel, 0.0)
+        self.assertLess(p, 0.01)  # (0 + 1) / 501
+        self.assertGreater(sig.paired_test(more, parts, "app", -1.0, 500, seed=0)[1], 0.99)  # 반대 방향으로 물으면 p 가 크다
+
+    def test_metric_nan_on_zero_denominator(self) -> None:
+        s = np.zeros(len(sig.PARTS))
+        self.assertTrue(np.isnan(sig.metric(s, "app")))
+        s[sig.IDX["pieces"]], s[sig.IDX["attack"]], s[sig.IDX["lines"]], s[sig.IDX["clears"]] = 4, 2, 6, 3
+        self.assertAlmostEqual(float(sig.metric(s, "app")), 0.5)
+        self.assertAlmostEqual(float(sig.metric(s, "lines_per_clear")), 2.0)
+        np.testing.assert_allclose(sig.metric(np.stack([s, np.zeros(len(sig.PARTS))]), "app"), [0.5, np.nan])
+
+    def test_game_parts_match_persona_metrics(self) -> None:
+        # 서명 도구의 판별 합이 학습·분석의 지표(persona_metrics)와 같은 정의다
+        trajs = AnalysisTest.random_trajectories(20, seed=3)
+        s = np.stack([sig.game_parts(t) for t in trajs]).sum(axis=0)
+        m = pl.persona_metrics(trajs)
+        pairs = [("win_rate", "win_rate"), ("turns_mean", "turns_mean"), ("app", "app"), ("sent_pp", "sent_per_piece"),
+                 ("tetris_rate", "tetris_rate"), ("tspin_rate", "tspin_rate"), ("combo_rate", "combo_rate"),
+                 ("combo_len", "combo_len"), ("max_height", "max_height_mean"), ("holes", "holes_mean"),
+                 ("danger_rate", "danger_rate"), ("risen_pp", "risen_per_piece")]
+        for mine, theirs in pairs:
+            self.assertTrue(np.isclose(sig.metric(s, mine), m[theirs], rtol=1e-6, equal_nan=True), mine)
+        feats = np.concatenate([t.features for t in trajs])
+        lines = feats[:, LINES]
+        self.assertAlmostEqual(float(sig.metric(s, "single_rate")), float((lines == 1).mean()), places=12)
+        self.assertAlmostEqual(float(sig.metric(s, "lines_per_clear")), float(lines.sum() / (lines > 0).sum()), places=12)
+
+
+@unittest.skipIf(torch is None, "PyTorch 가 없음")
+class SelectionRuleTest(unittest.TestCase):
+    """파일럿 고르기 규칙(tools/persona_select.py, python/configs/p05_selection.json)."""
+
+    spec = {"gen": 10, "prefer": "p05a", "tie_ratio": 1.2,
+            "decision": {"labels": ["attacker", "defender", "combo"], "vs_reference_min": 0.06, "noise_ratio_min": 2.0},
+            "strength": {"min": 0.40, "max": 0.60}, "evaluation": {"floor": 0.85, "consecutive": 2}}
+
+    @staticmethod
+    def pilot(vs: tuple, within: tuple = (0.02, 0.02, 0.02), wins: dict | None = None,
+              evals: tuple = (0.9, 0.9)) -> dict:
+        labels = ("attacker", "defender", "combo")
+        return {"probe": {"reference": "neutral",
+                          "by_label": {lab: {"vs_reference": v, "within_label": w} for lab, v, w in zip(labels, vs, within)}},
+                "wins": wins or {"attacker": 0.5, "defender": 0.45, "tspin": 0.5, "combo": 0.55, "neutral": 0.52},
+                "evals": list(evals)}
+
+    def judge(self, **pilots) -> dict:
+        return select.choose({name: select.judge(p["probe"], p["wins"], p["evals"], self.spec)
+                              for name, p in pilots.items()}, self.spec)
+
+    def test_larger_margin_wins(self) -> None:
+        # 점수 = min(중립과 다른 결정 − 복제 차이): p05a 0.08 − 0.02 = 0.06, p05b 0.12 − 0.02 = 0.10 → 1.67 배 → p05b
+        out = self.judge(p05a=self.pilot((0.08, 0.10, 0.09)), p05b=self.pilot((0.12, 0.13, 0.15)))
+        self.assertEqual(out["winner"], "p05b")
+        self.assertAlmostEqual(out["scores"]["p05a"], 0.06)
+
+    def test_close_scores_prefer_p04_temperature(self) -> None:
+        out = self.judge(p05a=self.pilot((0.08, 0.10, 0.09)), p05b=self.pilot((0.09, 0.10, 0.09)))  # 0.06 대 0.07
+        self.assertEqual(out["winner"], "p05a")
+
+    def test_failures(self) -> None:
+        weak = {"attacker": 0.5, "defender": 0.38, "tspin": 0.5, "combo": 0.55, "neutral": 0.52}
+        strong = {"attacker": 0.5, "defender": 0.45, "tspin": 0.5, "combo": 0.63, "neutral": 0.52}
+        cases = {
+            "decision_min": self.pilot((0.05, 0.10, 0.09)),  # 공격 5% < 6%
+            "decision_noise": self.pilot((0.08, 0.10, 0.09), within=(0.05, 0.02, 0.02)),  # 0.08 < 2 × 0.05
+            "strength_min": self.pilot((0.08, 0.10, 0.09), wins=weak),
+            "evaluation": self.pilot((0.08, 0.10, 0.09), evals=(0.84, 0.83)),
+        }
+        for why, bad in cases.items():
+            out = self.judge(p05a=bad, p05b=self.pilot((0.07, 0.10, 0.09)))
+            self.assertEqual(out["winner"], "p05b", why)
+            self.assertFalse(out["pilots"]["p05a"]["eligible"], why)
+        out = self.judge(p05a=cases["strength_min"], p05b=cases["decision_min"])
+        self.assertIsNone(out["winner"])
+        self.assertTrue(out["fallback"])
+        # 세기 위쪽(0.60 초과)은 표시만 하고 막지 않는다. 평가 승률은 한 번만 낮으면 괜찮다
+        out = self.judge(p05a=self.pilot((0.08, 0.10, 0.09), wins=strong, evals=(0.84, 0.9)))
+        self.assertEqual(out["winner"], "p05a")
+        self.assertTrue(out["pilots"]["p05a"]["strength_above_band"])
+
+    @staticmethod
+    def signatures(passed: tuple, wins: dict) -> dict:
+        """persona_signatures 결과의 모양 (세대 고르기에 쓰는 칸만). wins 는 {라벨: (첫 AI, 합친 승률)}."""
+        designs = {lab: {"pass": lab in passed,
+                         "strength": {"win_rate_first": wins[lab][0], "win_rate_pooled": wins[lab][1]}}
+                   for lab in ("attacker", "defender", "tspin", "combo")}
+        return {"reference": "neutral", "designs": designs,
+                "reference_strength": {"win_rate_first": wins["neutral"][0], "win_rate_pooled": wins["neutral"][1]}}
+
+    def test_generation_choice(self) -> None:
+        fine = {lab: (0.5, 0.5) for lab in ("attacker", "defender", "tspin", "combo", "neutral")}
+        weak = {**fine, "defender": (0.45, 0.39)}  # 합친 승률이 띠 밑
+        probe_gen = lambda v: {"by_label": {lab: {"vs_reference": v, "within_label": 0.02}  # noqa: E731
+                                           for lab in ("attacker", "defender", "combo")}}
+        rows = {
+            10: select.judge_generation(self.signatures(("tspin", "combo"), fine), probe_gen(0.09), self.spec),
+            15: select.judge_generation(self.signatures(("tspin", "combo", "attacker"), weak), probe_gen(0.12), self.spec),
+            20: select.judge_generation(self.signatures(("tspin", "combo", "attacker"), fine), probe_gen(0.10), self.spec),
+            25: select.judge_generation(self.signatures(("tspin", "combo", "attacker"), fine), probe_gen(0.10), self.spec),
+            30: select.judge_generation(self.signatures(("tspin", "combo", "defender"), fine), None, self.spec),
+        }
+        self.assertFalse(rows[15]["strength_ok"])
+        self.assertAlmostEqual(rows[20]["decision_score"], 0.08)
+        # 15 는 세기 밖, 20·25·30 은 통과 3 개로 같고, 결정 점수가 없는 30 이 밀리고, 20·25 는 같아 이른 20
+        self.assertEqual(select.choose_generation(rows), 20)
+        self.assertIsNone(select.choose_generation({15: rows[15]}))
 
 
 @unittest.skipIf(torch is None, "PyTorch 가 없음")
