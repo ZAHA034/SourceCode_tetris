@@ -15,7 +15,9 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 
 /**
@@ -85,6 +87,8 @@ public final class SaveData {
 	/** 마지막으로 읽거나 쓴 파일의 내용. 파일이 없었으면 null. 이것과 다르면 밖에서 바뀐 것이다. */
 	private byte[] known;
 	private final List<String> warnings = new ArrayList<>();
+	/** 경고를 받는 곳 ({@link #reportWarnings}), 없으면 null. */
+	private Consumer<String> warningSink;
 
 	private SaveData(Path file, Reader reader) {
 		this.file = file;
@@ -235,6 +239,19 @@ public final class SaveData {
 	/** 읽기·쓰기에서 기본값으로 둔 항목과 오류 (기록용, 화면에 보일 문구는 아니다). */
 	public synchronized List<String> warnings() {
 		return List.copyOf(warnings);
+	}
+
+	/**
+	 * 경고({@link #warnings()})를 {@code sink} 에도 알린다: 지금까지의 경고는 바로, 그 뒤에 생기는 경고는 생길 때마다. 같은 글은 한
+	 * 번만 알리고, 모두 {@value #MAX_WARNINGS}개까지다. 게임은 표준 오류로 잇는다: 판이 끝날 때 기록을 저장하지 못해도 화면의
+	 * "설정을 저장하지 못했어요" 한 줄과 함께 그 까닭(예외)이 남는다. {@code sink} 는 이 저장소의 잠금 안에서 불리므로 오래 걸리면
+	 * 안 된다.
+	 */
+	public synchronized void reportWarnings(Consumer<String> sink) {
+		warningSink = Objects.requireNonNull(sink, "sink");
+		for (String w : new LinkedHashSet<>(warnings)) {
+			sink.accept(w);
+		}
 	}
 
 	// ------------------------------------------------------------------ 읽기
@@ -434,8 +451,14 @@ public final class SaveData {
 	}
 
 	private void warn(String w) {
-		if (warnings.size() < MAX_WARNINGS) {
-			warnings.add(w);
+		if (warnings.size() >= MAX_WARNINGS) {
+			return;
+		}
+		boolean repeat = warnings.contains(w);
+		warnings.add(w);
+		Consumer<String> sink = warningSink;
+		if (sink != null && !repeat) {
+			sink.accept(w);
 		}
 	}
 

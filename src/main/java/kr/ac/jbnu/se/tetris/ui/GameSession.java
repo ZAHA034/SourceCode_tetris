@@ -65,9 +65,11 @@ import kr.ac.jbnu.se.tetris.train.TimedRecorder;
  * 멈춰 둔다(판의 시계가 가지 않는다). 모델을 쓸 수 없으면 기준 AI 가 대신 두고 그 짧은 이유를 보인다({@link #aiStatus()}).
  * <p>
  * <b>기록.</b> 판이 끝나면(또는 기권하면) 한 번, 판의 잠금 밖에서 플레이 기록({@link SaveData#updateRecords})에 더한다:
- * 사람 대 AI 는 난이도마다 승·패·무, 혼자 연습은 설정마다 지운 줄과 버틴 시간. 사람 대 AI 판은 승률 예측망 자료
- * ({@code runs/human}, {@link #saveRecord()})로도 남긴다. 그 파일은 임시 파일에 다 쓴 뒤 이름을 바꿔 끼우고, 진행
- * 스레드를 끼어들기로 깨우지 않으므로 판을 떠나도 반쯤 쓴 기록이 남지 않는다.
+ * 사람 대 AI 는 난이도마다 승·패·무, 혼자 연습은 설정마다 지운 줄과 버틴 시간. 사람 대 AI 판은 기록 폴더를 켰을 때만
+ * ({@link #recordsDir()}: 게임은 {@code TetrisApp.main} 이 {@code runs/human/data/games} 로 켜고, 시험·도구는 끈다) 그
+ * 다음에 승률 예측망 자료({@link #saveRecord()})로도 남긴다. 그 파일은 임시 파일에 다 쓴 뒤 이름을 바꿔 끼우고, 진행 스레드를
+ * 끼어들기로 깨우지 않으므로 판을 떠나도 반쯤 쓴 기록이 남지 않는다. 판이 끝난 뒤의 처리를 마치면 진행 스레드와 미리 고르기
+ * 일꾼은 스스로 끝난다.
  */
 final class GameSession {
 
@@ -207,11 +209,19 @@ final class GameSession {
 	 * @param code     블록의 칸 값 ({@code PieceType.code()}, 1~7)
 	 * @param hardDrop 하드드롭으로 고정했는가
 	 * @param dropRows 하드드롭으로 내려온 줄 수 (하드드롭이 아니면 0)
+	 * @param landed   블록이 내려앉은 자리 {행, 열} 4칸: 줄을 지우기 전의 행에서 오른 방해 줄만큼 올린 것. 지운 줄의 칸도
+	 *                 남으므로 칸이 모두 지워진 고정(테트리스 등)에도 하드드롭 꼬리를 그릴 수 있다. 방해 줄 아웃으로 끝난 고정은
+	 *                 {@code cells} 처럼 놓은 자리 그대로다
 	 */
-	record LockFx(long at, int[][] cells, int code, boolean hardDrop, int dropRows) {
+	record LockFx(long at, int[][] cells, int code, boolean hardDrop, int dropRows, int[][] landed) {
 		@Override
 		public int[][] cells() {
 			return copy(cells);
+		}
+
+		@Override
+		public int[][] landed() {
+			return copy(landed);
 		}
 	}
 
@@ -383,13 +393,19 @@ final class GameSession {
 			receives = push(receives, new ReceiveFx(time, lines));
 		}
 
-		/** 고정한 칸의 최종 자리: 지운 줄의 칸은 빼고, 아래에서 지운 줄 수만큼 내리고, 오른 방해 줄만큼 올린다. */
+		/**
+		 * 고정한 칸의 최종 자리(지운 줄의 칸은 빼고, 아래에서 지운 줄 수만큼 내리고, 오른 방해 줄만큼 올린다)와 내려앉은 자리(지우기
+		 * 전의 행에서 오른 방해 줄만큼 올린다, 4칸 모두).
+		 */
 		private static LockFx lockEvent(GameModel.LockResult r, long time, int dropFrom) {
 			int[][] placed = r.placedCells(); // 행 오름차순
 			int[] cleared = r.clearedRows();
 			int[][] cells = new int[placed.length][];
+			int[][] landed = new int[placed.length][];
 			int n = 0;
-			for (int[] c : placed) {
+			for (int k = 0; k < placed.length; k++) {
+				int[] c = placed[k];
+				landed[k] = new int[] { c[0] - r.garbageRisen(), c[1] };
 				int below = 0;
 				boolean gone = false;
 				for (int row : cleared) {
@@ -402,7 +418,7 @@ final class GameSession {
 			}
 			boolean hardDrop = dropFrom >= 0;
 			int dropRows = hardDrop ? Math.max(0, placed[0][0] - dropFrom) : 0;
-			return new LockFx(time, java.util.Arrays.copyOf(cells, n), r.type().code(), hardDrop, dropRows);
+			return new LockFx(time, java.util.Arrays.copyOf(cells, n), r.type().code(), hardDrop, dropRows, landed);
 		}
 	}
 
@@ -436,6 +452,8 @@ final class GameSession {
 	// 자리마다의 AI 와 두뇌 (사람이 두면 null). 모델을 정하는 스레드가 lock 을 잡고 한 번 넣는다(install).
 	private final AiController[] ais;
 	private final AiCatalog.Choice[] choices;
+	/** 모델 묶음을 읽지 못해 모든 단계가 기준 AI 인 이유({@link AiCatalog#problem()}), 아니면 null. 시험용 생성자는 null. */
+	private final String catalogProblem;
 	private final String[] names;
 	/** 승률 예측망, 없으면 null. {@link #install} 에서 정하고 그 뒤로는 진행 스레드만 읽는다. */
 	private WinRate winRate;
@@ -464,7 +482,10 @@ final class GameSession {
 	private long overAtNanos = NOT_OVER;
 	/** 예측 승률의 흐름: {판 시각 ms, P1 이 이길 확률}. lock 을 잡고 쓰고 읽는다. */
 	final List<double[]> winHistory = new ArrayList<>();
-	/** 예측 승률이 한 번에 5%p 이상 움직인 마지막 순간과 그 크기(P1 기준), 원인 (화면의 "▲ 12%p · AI 공격 3줄"). */
+	/**
+	 * 예측 승률이 원인과 함께 한 번에 5%p 이상 움직인({@link #isSwing}) 마지막 순간과 그 크기(P1 기준), 원인 (화면의
+	 * "▲ 12%p · AI 공격 3줄").
+	 */
 	long swingAt = -10_000;
 	double swingDelta;
 	String swingCause = "";
@@ -490,6 +511,8 @@ final class GameSession {
 	private long pauseStarted;
 	private long resumeAt;
 	private boolean resuming;
+	/** 판의 시계가 간 뒤에 멈춘 적이 있다: "GO!" 는 처음에만 보인다(다시 갈 때는 2·1 뒤 바로 간다). */
+	private boolean pausedInPlay;
 
 	private Thread thread;
 	private final List<ExecutorService> pools = new ArrayList<>();
@@ -513,7 +536,7 @@ final class GameSession {
 	GameSession(Settings settings, AiCatalog catalog, long seed, SaveData save, Consumer<GameSession> onOver,
 			LongSupplier clock) {
 		this(settings, settings.seedOr(seed), save, onOver, modelsNow(settings, catalog, settings.seedOr(seed)),
-				() -> modelsLoaded(settings, catalog, settings.seedOr(seed)), clock);
+				() -> modelsLoaded(settings, catalog, settings.seedOr(seed)), catalog.problem(), clock);
 	}
 
 	/** 기록과 사용자 설정 없이 (화면 확인 도구, 시험). */
@@ -538,18 +561,20 @@ final class GameSession {
 	 */
 	GameSession(Settings settings, long seed, SaveData save, Consumer<GameSession> onOver, AiCatalog.Choice[] choices,
 			WinRate winRate, LongSupplier clock) {
-		this(settings, seed, save, onOver, new Models(choices, winRate), null, clock);
+		this(settings, seed, save, onOver, new Models(choices, winRate), null, null, clock);
 	}
 
 	/**
-	 * @param now   지금 정한 모델, 아직 불러와야 하면 null
-	 * @param later {@code now} 가 null 일 때 모델을 불러와 정하는 일 (진행 스레드가 부른다)
+	 * @param now            지금 정한 모델, 아직 불러와야 하면 null
+	 * @param later          {@code now} 가 null 일 때 모델을 불러와 정하는 일 (진행 스레드가 부른다)
+	 * @param catalogProblem 모델 묶음을 읽지 못한 이유({@link AiCatalog#problem()}), 아니면 null
 	 */
 	private GameSession(Settings settings, long seed, SaveData save, Consumer<GameSession> onOver, Models now,
-			Supplier<Models> later, LongSupplier clock) {
+			Supplier<Models> later, String catalogProblem, LongSupplier clock) {
 		this.settings = settings;
 		this.seed = settings.seedOr(seed);
 		this.save = save;
+		this.catalogProblem = catalogProblem;
 		this.user = save == null ? UserSettings.defaults() : save.settings();
 		this.human = new HumanInput(user);
 		this.onOver = onOver;
@@ -786,8 +811,12 @@ final class GameSession {
 		}
 	}
 
+	/**
+	 * 진행 스레드. 판이 끝나면(누가 짐) 끝난 뒤의 처리({@link #conclude()})와 알림을 한 번 하고 끝난다: 결과 카드를 띄워 둔 동안
+	 * 1ms 마다 깨어나지 않는다. 그때 미리 고르기 일꾼도 닫는다(하던 고르기만 마치고 끝난다). 떠나거나({@link #stop()}) 오류로 멈춰도
+	 * 끝난다.
+	 */
 	private void loop() {
-		boolean reported = false;
 		try {
 			prepare(); // 카운트다운 동안: 모델을 불러와야 하면 여기서 (화면 스레드는 기다리지 않는다)
 			startWorkers();
@@ -804,10 +833,10 @@ final class GameSession {
 						advance(null);
 					}
 				}
-				if (over() && !forfeited && !reported) {
-					reported = true;
+				if (over() && !forfeited) {
 					conclude();
 					notifyOver();
+					break;
 				}
 				Thread.sleep(1);
 			}
@@ -815,15 +844,31 @@ final class GameSession {
 			Thread.currentThread().interrupt(); // 누가 끼어들었으면 그냥 끝낸다
 		} catch (RuntimeException | Error e) {
 			fail(e);
+		} finally {
+			synchronized (pools) { // 판이 끝났거나 멈췄다: 일꾼에게 더 맡길 고르기가 없다 (stop 은 그래도 끝나기를 기다린다)
+				pools.forEach(ExecutorService::shutdown);
+			}
+		}
+	}
+
+	/** 진행 스레드와 미리 고르기 일꾼이 모두 끝났는가 (판이 끝나면 떠나지 않아도 끝난다). 시험용. */
+	boolean threadsDone() {
+		Thread t = thread;
+		if (t != null && t.isAlive()) {
+			return false;
+		}
+		synchronized (pools) {
+			return pools.stream().allMatch(ExecutorService::isTerminated);
 		}
 	}
 
 	/**
 	 * 판이 끝났을 때 한 번(진행 스레드, 또는 스레드 없이 진행한 도구·시험의 {@link #finishIfOver()}). 결과 소리
-	 * ({@link SoundCues#result}: K.O. 뒤 승리·패배 음악)를 판이 끝난 그 순간에 내고(화면의 K.O. 와 맞게), 승률 자료를 남기고
-	 * ({@link #saveRecord()}, 사람 대 AI), 플레이 기록에 더해 새 기록인지 정한다({@link #newBest()}). 새 기록이면 그 소리를
-	 * 원래 자리(K.O. 뒤 0.65초, 이긴 판은 승리 음악이 끝나 갈 때)에 맞춰 더한다. 기권했거나 오류로 멈춘 판, 이미 떠난 판은
-	 * 소리를 내지 않는다. 잠금 밖에서 부른다(쓰기는 수십 ms).
+	 * ({@link SoundCues#result}: K.O. 뒤 승리·패배 음악)를 판이 끝난 그 순간에 내고(화면의 K.O. 와 맞게), 플레이 기록에 더해 새
+	 * 기록인지 정하고({@link #newBest()}), 그 다음에 승률 자료를 남긴다({@link #saveRecord()}, 사람 대 AI, 기록 폴더를 켰을
+	 * 때). 사용자의 기록과 "새 기록" 이 그 쓰기를 기다리지 않는다. 새 기록이면 그 소리를 원래 자리(K.O. 뒤 0.65초, 이긴 판은 승리
+	 * 음악이 끝나 갈 때)에 맞춰 더한다. 기권했거나 오류로 멈춘 판, 이미 떠난 판은 소리를 내지 않는다. 잠금 밖에서 부른다(쓰기는
+	 * 수십 ms).
 	 */
 	private void conclude() {
 		if (!concluded.compareAndSet(false, true)) {
@@ -837,7 +882,6 @@ final class GameSession {
 				play(SoundCues.result(result, false));
 			}
 			long t0 = System.nanoTime();
-			saveRecord();
 			recordPlay();
 			if (sound && newBest) {
 				List<Cue> full = SoundCues.result(result, true);
@@ -845,6 +889,7 @@ final class GameSession {
 				int spent = (int) Math.min(Integer.MAX_VALUE, (System.nanoTime() - t0) / 1_000_000);
 				play(List.of(record.withDelay(Math.max(0, record.delayMs() - spent))));
 			}
+			saveRecord();
 		} finally {
 			concluding = false;
 		}
@@ -985,20 +1030,32 @@ final class GameSession {
 		}
 	}
 
-	/** 예측 승률 하나를 흐름에 붙이고, 한 번에 5%p 이상 움직였으면 그 순간과 원인을 남긴다. lock 을 잡고 부른다. */
+	/** 예측 승률 하나를 흐름에 붙이고, 원인이 있는 큰 움직임({@link #isSwing})이면 그 순간과 원인을 남긴다. lock 을 잡고 부른다. */
 	private void addWin(double p, long at, String cause) {
 		double before = p1Win;
 		p1Win = p;
 		winHistory.add(new double[] { at, p });
-		if (!Double.isNaN(before) && Math.abs(p - before) >= 0.05) {
+		if (isSwing(before, p, cause)) {
 			swingAt = at;
 			swingDelta = p - before;
 			swingCause = cause;
 		}
 	}
 
-	/** 이번 틱에 승률을 움직인 일: 보낸 공격, 올라온 방해 줄, 지운 줄 (없으면 빈 문자열). lock 을 잡고 부른다. */
-	private String swingCause() {
+	/**
+	 * 예측 승률이 {@code before} 에서 {@code p} 로 바뀐 것을 화면의 꼬리표("AI ▲ 12%p · AI 공격 3줄")로 알릴 것인가: 한 번에
+	 * 5%p 이상 움직였고 그 원인({@link #swingCause()})이 있다. 원인 없는 움직임(판을 시작하고 처음 놓은 블록에서 시작값 0.5 를
+	 * 벗어나는 것 등)은 막대만 움직이고 꼬리표는 띄우지 않는다.
+	 */
+	static boolean isSwing(double before, double p, String cause) {
+		return !Double.isNaN(before) && Math.abs(p - before) >= 0.05 && !cause.isEmpty();
+	}
+
+	/**
+	 * 이번 틱에 승률을 움직인 일: 보낸 공격("AI 공격 3줄"), 올라온 방해 줄("나 방해 줄 2줄 올라옴"), 지운 줄("나 1줄 지움").
+	 * 없으면 빈 문자열. lock 을 잡고 부른다.
+	 */
+	String swingCause() {
 		for (int i = 0; i < match.size(); i++) {
 			GameModel.LockResult r = match.lastLock(i);
 			if (r != null && r.sent() > 0) {
@@ -1008,7 +1065,7 @@ final class GameSession {
 		for (int i = 0; i < match.size(); i++) {
 			GameModel.LockResult r = match.lastLock(i);
 			if (r != null && r.garbageRisen() > 0) {
-				return names[i] + " 방해 줄 " + r.garbageRisen() + "줄";
+				return names[i] + " 방해 줄 " + r.garbageRisen() + "줄 올라옴";
 			}
 		}
 		for (int i = 0; i < match.size(); i++) {
@@ -1045,8 +1102,8 @@ final class GameSession {
 	// ------------------------------------------------------------------ 일시정지와 시계
 
 	/**
-	 * P 키: 멈춤과 계속을 바꾼다. 판의 시계가 하나라서 대전도 두 쪽이 함께 멈춘다(AI 도 두지 않는다). 사람 대 AI 를 멈춘
-	 * 동안에는 화면이 두 보드를 가린다(멈춰 놓고 더미를 살펴보는 이득이 없게, {@link GamePanel}). 계속할 때는
+	 * P 키: 멈춤과 계속을 바꾼다. 판의 시계가 하나라서 대전도 두 쪽이 함께 멈춘다(AI 도 두지 않는다). 멈춘 동안에는 화면이
+	 * 보드를 가린다(사람 대 AI, 혼자 연습 모두): 멈춰 놓고 더미를 살펴보는 이득이 없게({@link GamePanel}). 계속할 때는
 	 * {@link #RESUME_MS} 동안 카운트다운한 뒤 다시 간다(시작 카운트다운 중에 멈췄으면 그 카운트다운을 이어 간다). 끝난 판에서는
 	 * 아무것도 하지 않는다. 화면 스레드에서 부른다.
 	 */
@@ -1081,6 +1138,7 @@ final class GameSession {
 			pausedNanos -= resumeAt - now; // 다시 가기 전 카운트다운 중에 또 멈췄다: 남은 카운트다운은 멈춘 시간에서 뺀다
 		}
 		resuming = false;
+		pausedInPlay |= match.time() > 0; // 시작 카운트다운 중에 멈춘 것이 아니다: 다시 갈 때 GO! 를 다시 보이지 않는다
 		pauseStarted = now;
 		paused = true;
 		human.reset();
@@ -1137,13 +1195,19 @@ final class GameSession {
 		return goAgeMs() >= 0;
 	}
 
-	/** "GO!" 가 뜬 뒤 흐른 시간 (판의 시계, 0 ~ {@link #GO_MS}), 보여 줄 때가 아니면 -1. */
+	/**
+	 * "GO!" 가 뜬 뒤 흐른 시간 (판의 시계, 0 ~ {@link #GO_MS}), 보여 줄 때가 아니면 -1. 멈춘 동안에는 보이지 않고, "GO!" 는
+	 * 처음에만 뜬다: 판이 간 뒤에 멈췄다 다시 가면(2·1 카운트다운 뒤) 남은 시간만큼 다시 뜨지 않는다. 시작 카운트다운 중에 멈췄다
+	 * 풀면 그 카운트다운을 이어 가므로 "GO!" 도 그대로 뜬다.
+	 */
 	long goAgeMs() {
-		if (!started || over() || countdown() != 0) {
+		if (!started || paused || over() || countdown() != 0) {
 			return -1;
 		}
-		long t = time();
-		return t < GO_MS ? t : -1;
+		synchronized (lock) {
+			long t = match.time();
+			return t < GO_MS && !pausedInPlay ? t : -1;
+		}
 	}
 
 	/** 판의 시계 (ms). */
@@ -1209,20 +1273,37 @@ final class GameSession {
 		return settings.aiSpeed();
 	}
 
-	/** 자리 i 의 AI 가 기준 AI 로 두는가: 모델을 불러오지 못했거나 판 도중 모델이 오류를 냈다. lock 을 잡고 부른다. */
+	/**
+	 * 자리 i 의 AI 가 기준 AI 로 두는가: 모델 묶음을 읽지 못했거나({@link AiCatalog#problem()}), 고른 모델을 불러오지 못했거나,
+	 * 판 도중 모델이 오류를 냈다. 사람 자리는 아니다. lock 을 잡고 부른다.
+	 */
 	boolean baseline(int i) {
-		return choices[i] != null && choices[i].fallback() != null || noticeAt[i] >= 0;
+		return loadedAsBaseline(i) || noticeAt[i] >= 0;
+	}
+
+	/** 자리 i 의 AI 가 처음부터 기준 AI 로 대신 두는가: 모델 묶음을 읽지 못했거나 고른 모델을 불러오지 못했다. */
+	private boolean loadedAsBaseline(int i) {
+		return settings.ai(i) != null && catalogProblem != null || choices[i] != null && choices[i].fallback() != null;
 	}
 
 	/** 판 도중 자리 i 의 AI 가 기준 AI 로 바뀌었다는 알림을 보일 때인가 ({@link #NOTICE_MS}). lock 을 잡고 부른다. */
 	boolean notice(int i) {
-		return noticeAt[i] >= 0 && match.time() - noticeAt[i] < NOTICE_MS;
+		long age = noticeAge(i);
+		return age >= 0 && age < NOTICE_MS;
 	}
 
-	/** 모델을 불러오지 못해 처음부터 기준 AI 로 대신한 자리가 있는가. */
+	/**
+	 * 판 도중 자리 i 의 AI 가 기준 AI 로 바뀐 뒤 흐른 판 시간 (ms), 바뀌지 않았으면 -1. 판의 시계라 멈춘 동안에는 늘지 않는다.
+	 * 알림({@link #notice})은 이 값이 0 이상 {@link #NOTICE_MS} 미만일 때다. lock 을 잡고 부른다.
+	 */
+	long noticeAge(int i) {
+		return noticeAt[i] < 0 ? -1 : match.time() - noticeAt[i];
+	}
+
+	/** 모델 묶음이나 고른 모델을 불러오지 못해 처음부터 기준 AI 로 대신한 자리가 있는가. */
 	boolean loadFallback() {
-		for (AiCatalog.Choice c : choices) {
-			if (c != null && c.fallback() != null) {
+		for (int i = 0; i < choices.length; i++) {
+			if (loadedAsBaseline(i)) {
 				return true;
 			}
 		}
@@ -1238,15 +1319,19 @@ final class GameSession {
 	}
 
 	/**
-	 * AI 모델의 상태 (화면 표시용): 학습한 모델로 두면 {@link AiStatus#OK}, 기준 AI 가 대신 두면 그 짧은 이유. 혼자 연습은 언제나
-	 * OK. 모델을 불러오는 동안({@link #aiLoading()})도 OK 다. lock 을 잡고 부른다.
+	 * AI 모델의 상태 (화면 표시용): 학습한 모델로 두면 {@link AiStatus#OK}, 기준 AI 가 대신 두면 그 짧은 이유. 처음부터 대신하는
+	 * 두 이유(모델 묶음을 읽지 못함, 고른 모델을 쓸 수 없음)는 메뉴의 알림과 같은 문구다. 혼자 연습은 언제나 OK. 모델을 불러오는
+	 * 동안({@link #aiLoading()})도 OK 다. lock 을 잡고 부른다.
 	 */
 	AiStatus aiStatus() {
 		if (settings.mode() != Mode.VERSUS) {
 			return AiStatus.OK;
 		}
+		if (catalogProblem != null) {
+			return new AiStatus(true, "학습한 AI를 불러오지 못해 기준 AI로 둬요");
+		}
 		if (choices[1] != null && choices[1].fallback() != null) {
-			return new AiStatus(true, "학습한 AI를 불러오지 못해 기준 AI로 둡니다");
+			return new AiStatus(true, "고른 AI의 모델을 쓸 수 없어 기준 AI로 둬요");
 		}
 		if (noticeAt[1] >= 0) {
 			return new AiStatus(true, "AI 모델에 문제가 생겨 기준 AI로 바꿨어요");
@@ -1308,9 +1393,11 @@ final class GameSession {
 	// ------------------------------------------------------------------ 기록
 
 	/**
-	 * 이 판이 플레이 기록에 새 최고 기록을 세웠는가 (결과 카드의 "새 기록", 혼자 연습의 NEW_RECORD 소리). 기록에 더한 뒤에만
+	 * 이 판이 플레이 기록에 새 최고 기록을 세웠는가 (결과 카드의 "새 기록"과 NEW_RECORD 소리, {@link #conclude()}). 기록에 더한 뒤에만
 	 * 참일 수 있다. 사람 대 AI 는 그 난이도의 가장 빠른 승리나 가장 긴 연승, 혼자 연습은 그 설정의 가장 많이 지운 줄이나 가장
-	 * 오래 버틴 시간. 첫 판은 새 기록으로 치지 않는다({@link PlayRecords}).
+	 * 오래 버틴 시간. 첫 판은 새 기록으로 치지 않는다({@link PlayRecords}). 참이면 {@link #records()} 는 이 판을 더한 기록이다:
+	 * 사람 대 AI 는 이 판의 이긴 시간이 그 가장 빠른 승리와 같거나 지금 연승이 가장 긴 연승이고, 혼자 연습은 이 판의 버틴 시간이나
+	 * 지운 줄이 그 최고 값과 같다({@link BattleResult#recordDetail} 가 이것으로 무슨 기록인지 고른다).
 	 */
 	boolean newBest() {
 		return newBest;
@@ -1334,8 +1421,9 @@ final class GameSession {
 
 	/**
 	 * 끝난(또는 기권한) 판을 한 번만 플레이 기록에 더한다. 판의 잠금 밖에서 부른다(저장은 몇 ms). 남기지 않는 판: 기록할 곳이
-	 * 없음, 오류로 멈춤, 카운트다운 중에 나감, 사람 대 AI 에서 AI 가 기준 AI 로 둔 판(모델을 불러오지 못했거나 판 도중 바뀜).
-	 * 사람 대 AI 의 전적은 난이도마다이고 AI 속도로 나누지 않는다(저장 형식 그대로).
+	 * 없음, 오류로 멈춤, 카운트다운 중에 나감, 사람 대 AI 에서 AI 가 기준 AI 로 둔 판(모델 묶음이나 고른 모델을 불러오지 못했거나
+	 * 판 도중 바뀜). 사람 대 AI 의 전적은 난이도마다이고 AI 속도로 나누지 않는다(저장 형식 그대로). 새 기록인지는 이 판을 더하기
+	 * 바로 전의 기록과 비교한다: 다른 창이 그사이 파일에 남긴 판도 그 안에 있다({@link SaveData#updateRecords} 가 다시 읽는다).
 	 */
 	private void recordPlay() {
 		if (save == null || failure != null) {
@@ -1355,24 +1443,33 @@ final class GameSession {
 			return;
 		}
 		try {
-			PlayRecords before = save.records();
+			PlayRecords[] before = new PlayRecords[1]; // 이 판을 더한 바로 그 기록 (다시 읽은 파일 위)
 			PlayRecords after;
 			boolean best;
 			if (settings.mode() == Mode.VERSUS) {
 				int level = settings.difficulty().id();
 				PlayRecords.Outcome outcome = result == TimedMatch.Result.P1 ? PlayRecords.Outcome.WIN
 						: result == TimedMatch.Result.DRAW ? PlayRecords.Outcome.DRAW : PlayRecords.Outcome.LOSS;
-				after = save.updateRecords(r -> r.withVersus(level, outcome, time));
+				after = save.updateRecords(r -> {
+					keepFirst(before, r);
+					return r.withVersus(level, outcome, time);
+				});
 				PlayRecords.Versus a = after.versus(level);
-				PlayRecords.Versus b = before.versus(level);
+				PlayRecords.Versus b = before[0].versus(level);
 				best = a.newFastestWinSince(b) || a.newBestStreakSince(b);
 			} else {
 				String setup = PlayRecords.soloSetup(settings.gravityCapG(), settings.scheduler().json());
-				after = save.updateRecords(r -> r.withSolo(setup, lines, time));
+				after = save.updateRecords(r -> {
+					keepFirst(before, r);
+					return r.withSolo(setup, lines, time);
+				});
 				PlayRecords.Solo a = after.solo(setup);
-				PlayRecords.Solo b = before.solo(setup);
+				PlayRecords.Solo b = before[0].solo(setup);
 				best = a.newBestLinesSince(b) || a.newBestTimeSince(b);
 			}
+			// 차례를 바꾸지 않는다: newBest 를 참으로 본 화면은 records() 에서 이 판을 더한 기록을 읽어 무슨 기록인지 정한다
+			// (BattleResult.recordDetail: 이 판의 시간·줄·연승이 그 기록의 값과 같은지 본다). newBest(volatile)를 나중에 쓰므로
+			// 그것을 참으로 읽은 스레드는 recordsAfter 도 이 값으로 읽는다.
 			recordsAfter = after;
 			newBest = best;
 		} catch (RuntimeException e) { // 저장에 실패해도 게임은 계속한다 (SaveData 는 보통 예외를 던지지 않는다)
@@ -1381,36 +1478,53 @@ final class GameSession {
 	}
 
 	/**
-	 * 사람 대 AI 판의 기록을 둘 폴더. {@code -Dtetris.records=<폴더>} 로 바꾸고 {@code off} 면 남기지 않는다. 기본은
-	 * {@code runs/human/data/games} 다(git 에 올리지 않는 폴더). 판의 상태만 남고 개인 정보는 없다. 혼자 연습은 남기지 않는다.
+	 * 기록 고치기({@link SaveData#updateRecords})가 처음 받은 기록을 남긴다. 저장소가 읽기에 실패해 같은 고치기를 나중에 다시 하더라도
+	 * 처음 값(돌려받은 기록을 만든 값)이 비교 기준이다.
+	 */
+	private static void keepFirst(PlayRecords[] slot, PlayRecords r) {
+		if (slot[0] == null) {
+			slot[0] = r;
+		}
+	}
+
+	/**
+	 * 사람 대 AI 판의 기록을 둘 폴더({@code -Dtetris.records=<폴더>}), 남기지 않으면 null. 기본은 끔이다: 게임 실행
+	 * ({@code TetrisApp.main})만 속성이 없을 때 {@code runs/human/data/games}(git 에 올리지 않는 폴더)로 켠다. 그래서 IDE 에서
+	 * 바로 돌린 시험이나 도구가 사람이 두지 않은 판을 사람 판 자료에 섞지 않는다. 비었거나 {@code off} 면 남기지 않는다. 판의
+	 * 상태만 남고 개인 정보는 없다. 혼자 연습은 남기지 않는다. 폴더는 첫 기록을 남길 때 만든다({@link TimedRecorder#writeSingle}:
+	 * 새로 받은 저장소에는 {@code runs/} 가 없다).
 	 */
 	static Path recordsDir() {
-		String v = System.getProperty("tetris.records", "runs/human/data/games");
-		return "off".equalsIgnoreCase(v) ? null : Path.of(v);
+		return recordsDir(System.getProperty("tetris.records"));
+	}
+
+	/** {@link #recordsDir()} 의 본체: {@code tetris.records} 의 값 {@code v}(없으면 null) → 기록 폴더, 남기지 않으면 null. */
+	static Path recordsDir(String v) {
+		return v == null || v.isBlank() || "off".equalsIgnoreCase(v.strip()) ? null : Path.of(v.strip());
 	}
 
 	/**
 	 * 끝난 사람 대 AI 판만 승률 예측망 자료로 남긴다(기권한 판은 결과가 규칙으로 정해지지 않았으므로 남기지 않는다). 판 도중 AI
 	 * 가 기준 AI 로 바뀌었으면 P2 설명에 {@code fallback_ms}(바뀐 판 시각)를 붙인다: 그 뒤의 수는 적힌 모델이 둔 것이 아니다.
 	 * 진행 스레드(또는 스레드 없이 진행한 시험)가 판이 끝난 뒤 부르므로 잠그지 않는다. 한 판에 한 번만 남긴다. 임시 파일에 다
-	 * 쓴 뒤 이름을 바꿔 끼우므로({@link TimedRecorder#writeSingle}) 쓰는 도중에 꺼져도 반쯤 쓴 기록 파일은 남지 않는다. 실패해도
-	 * 게임은 계속한다.
+	 * 쓴 뒤 이름을 바꿔 끼우므로({@link TimedRecorder#writeSingle}) 쓰는 도중에 꺼져도 반쯤 쓴 기록 파일은 남지 않는다. 기록을
+	 * 만들거나 쓰다 실패해도 한 줄만 남기고 게임은 계속한다(정상으로 끝난 판에 오류 카드를 띄우지 않는다).
 	 */
 	void saveRecord() {
 		Path dir = recordsDir();
 		if (recorder == null || dir == null || !match.isOver() || !recordSaved.compareAndSet(false, true)) {
 			return;
 		}
-		ObjectNode rec = recorder.finish(match);
-		if (noticeAt[1] >= 0) {
-			((ObjectNode) rec.get("players").get(1)).put("fallback_ms", noticeAt[1]);
-		}
 		try {
+			ObjectNode rec = recorder.finish(match);
+			if (noticeAt[1] >= 0) {
+				((ObjectNode) rec.get("players").get(1)).put("fallback_ms", noticeAt[1]);
+			}
 			String name = "human-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + "-"
 					+ seed + ".jsonl.gz";
 			TimedRecorder.writeSingle(rec, dir.resolve(name));
 		} catch (java.io.IOException | RuntimeException e) {
-			System.err.println("판 기록을 남기지 못함: " + e.getMessage());
+			System.err.println("판 기록을 남기지 못함: " + e);
 		}
 	}
 }

@@ -13,7 +13,7 @@ import kr.ac.jbnu.se.tetris.core.TimedPlayer;
 public final class SandRules {
 
 	/** 모래 모드 규칙 버전. 고전 규칙 버전({@code core.Rules.VERSION})과 섞지 않는다. */
-	public static final String VERSION = "sand-0.2";
+	public static final String VERSION = "sand-0.3";
 
 	/** 칸 하나의 가로·세로 알갱이 수. {@code [초안]} (원작 Sandtrix 와 같은 8) */
 	public static final int GRAIN = 8;
@@ -43,6 +43,12 @@ public final class SandRules {
 	/** 중력 누적값이 이만큼 쌓이면 블록이 한 칸 내려간다 (RULES 6.3 과 같은 단위). */
 	public static final long GRAVITY_CELL = 1_000_000;
 
+	/**
+	 * 지우는 덩어리의 최소 알갱이 수 (640 = 판 한 줄, 칸 10개 분량. 판 너비로 펴면 평균 한 칸 두께). 양쪽 벽을 이은 같은 색
+	 * 덩어리라도 이보다 작으면 지우지 않고 남긴다(sand-0.3, 화면은 "얇은 띠" 로 살짝 표시한다). 블록 하나(256알)가 더미의
+	 * 비탈을 얇게 덮어 혼자 양쪽 벽을 잇고 지워지는 바람에 아무것도 하지 않는 손이 지지 않던 것을 막는다. {@code [초안]}
+	 */
+	public static final int MIN_CLEAR_GRAINS = 640;
 	/** 지워질 덩어리가 반짝이는 시간 (ms). 그동안 그 알갱이는 움직이지 않는 장애물이다. {@code [초안]} */
 	public static final int FLASH_MS = 200;
 	/** 콤보 시간 (ms): 이 안에 다시 지우면 배율이 한 단계 오르고, 지우지 못하면 한 단계씩 내려간다. {@code [초안]} */

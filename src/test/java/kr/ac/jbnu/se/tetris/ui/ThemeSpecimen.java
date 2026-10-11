@@ -19,8 +19,13 @@ import javax.imageio.ImageIO;
  * 고정 폭 숫자와 글리프 규칙(한글은 Pretendard 로)도 함께.</li>
  * <li>{@code tokens.png}: 색 토큰 견본, 글자색 × 바탕색의 대비(WCAG), 예전과 새 격자선·테두리.</li>
  * </ul>
- * 실행: {@code java -Djava.awt.headless=true -cp build/classes/java/main;build/classes/java/test;build/resources/main
- * kr.ac.jbnu.se.tetris.ui.ThemeSpecimen [출력 폴더]} (기본 build/look-foundation).
+ * 실행: {@code gradlew lookSpecimen} (build/look-foundation), 또는 시험 클래스까지 빌드한 뒤 {@code java "-Djava.awt.headless=true"
+ * "-Dtetris.sound=off" "-Dtetris.config=off" "-Dtetris.records=off" -cp
+ * "build/classes/java/main;build/classes/java/test;build/resources/main;<junit-platform-launcher jar>"
+ * kr.ac.jbnu.se.tetris.ui.ThemeSpecimen [출력 폴더]} (기본 build/look-foundation, Windows 는 경로 구분이 {@code ;}, PowerShell 에서는
+ * {@code -D} 를 따옴표로 감싼다). 시작할 때 {@code TestSandbox.apply()} 를 불러 IDE 에서 바로 돌려도 창·소리·사용자 설정 폴더·사람
+ * 판 기록을 건드리지 않는다(준 값은 덮지 않는다). 그 클래스가 JUnit 의 LauncherSessionListener 를 구현하므로 {@code java} 로 돌릴
+ * 때는 junit-platform-launcher jar 가 클래스 경로에 있어야 한다(Gradle 작업과 IDE 는 시험 클래스 경로라 이미 있다).
  */
 public final class ThemeSpecimen {
 
@@ -29,6 +34,7 @@ public final class ThemeSpecimen {
 	static final Color OLD_BORDER = new Color(0x2E3558);
 
 	public static void main(String[] args) throws IOException {
+		kr.ac.jbnu.se.tetris.TestSandbox.apply(); // IDE 에서 바로 돌려도 창·소리·사용자 설정 폴더·사람 판 기록을 건드리지 않게
 		File out = new File(args.length > 0 ? args[0] : "build/look-foundation");
 		if (!out.isDirectory() && !out.mkdirs()) {
 			throw new IOException("폴더를 만들 수 없음: " + out);

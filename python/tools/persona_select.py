@@ -33,6 +33,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SPEC = "python/configs/p05_selection.json"
+CONFIG_COPIES = "python/configs"  # runs/ 는 git 에 올리지 않으므로 규칙 파일이 가리키는 설정 파일의 사본을 여기 함께 올린다
+
+
+def config_path(rel: str, root: Path = ROOT) -> str:
+    """규칙 파일이 가리키는 설정 파일(저장소 기준, 예: runs/p05-design/configs/p05a.json). 그 파일이 없으면(runs/ 가 없는 새
+    저장소) python/configs 에 함께 올린 같은 이름의 사본(같은 바이트)을 쓴다. 둘 다 없으면 받은 그대로 돌려준다."""
+    if (root / rel).exists():
+        return rel
+    copy = f"{CONFIG_COPIES}/{Path(rel).name}"
+    return copy if (root / copy).exists() else rel
 
 
 def judge(probe_gen: dict, wins: dict[str, float], evals: list[float], spec: dict) -> dict:
@@ -214,7 +224,7 @@ def main() -> None:
     out.update({"gen": gen, "spec": args.spec, "inputs": inputs})
     w = out["winner"]
     if w:
-        cfg = spec.get("pilots", {}).get(w, {}).get("config", f"runs/p05-design/configs/{w}.json")
+        cfg = config_path(spec.get("pilots", {}).get(w, {}).get("config", f"runs/p05-design/configs/{w}.json"))
         # 세대 11~20, 21~30, 31~40 의 청크 셋 (청크마다 10 세대, 경합이 심해도 90 분 안)
         out["continue"] = [f"bash runs/p05-design/run_chunk.sh {w} {g} {cfg} --keep-every 5 >> runs/{w}.chunk{i}.out 2>&1"
                            for i, g in ((2, 21), (3, 31), (4, 41))]

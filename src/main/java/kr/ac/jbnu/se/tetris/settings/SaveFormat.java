@@ -25,6 +25,7 @@ import java.util.TreeMap;
  * record.versus.4.wins=3                  기록: 난이도 id 마다
  * record.solo.3000_S-mix.best_lines=42    기록: 혼자 연습 설정마다 (PlayRecords#soloSetup)
  * record.sand.best_score=9000             기록: 모래 모드
+ * record.sand.rules=3                     모래 기록의 규칙 세대 (PlayRecords#SAND_RULES, 다르면 모래 기록만 버린다)
  * </pre>
  *
  * 기본값과 같은 설정을 적지 않는 까닭: 플레이 시험으로 기본값({@code [초안]} 인 DAS·ARR 등)을 바꾸면 손대지 않은 사람에게도 새 값이
@@ -67,7 +68,8 @@ final class SaveFormat {
 	private static final String[] VERSUS_FIELDS = { "wins", "losses", "draws", "streak", "best_streak",
 			"fastest_win_ms" };
 	private static final String[] SOLO_FIELDS = { "games", "best_lines", "best_time_ms", "total_lines" };
-	private static final String[] SAND_FIELDS = { "games", "best_score", "best_multiplier" };
+	/** 모래 기록의 칸. 마지막 {@code rules} 는 기록을 세운 모래 규칙 세대({@link PlayRecords#SAND_RULES})다. */
+	private static final String[] SAND_FIELDS = { "games", "best_score", "best_multiplier", "rules" };
 
 	/** 파일에 없는 동작의 기본 키가 모두 쓰이고 있을 때 대신 줄 키 (앞에서부터 비어 있는 것). */
 	private static final int[] SPARE_KEYS;
@@ -208,7 +210,7 @@ final class SaveFormat {
 		if (!r.sand().equals(PlayRecords.Sand.NONE)) {
 			PlayRecords.Sand v = r.sand();
 			fields(records, RECORD_PREFIX + "sand.", SAND_FIELDS,
-					new long[] { v.games(), v.bestScore(), v.bestMultiplier() });
+					new long[] { v.games(), v.bestScore(), v.bestMultiplier(), PlayRecords.SAND_RULES });
 		}
 		section(out, "기록", records);
 		return out.toString();
@@ -544,7 +546,14 @@ final class SaveFormat {
 			long[] f = e.getValue();
 			so.put(e.getKey(), new PlayRecords.Solo(toInt(f[0]), toInt(f[1]), f[2], f[3]));
 		}
-		return new PlayRecords(vs, so, new PlayRecords.Sand(toInt(sand[0]), sand[1], toInt(sand[2])));
+		PlayRecords.Sand sandRecord = new PlayRecords.Sand(toInt(sand[0]), sand[1], toInt(sand[2]));
+		if (!sandRecord.equals(PlayRecords.Sand.NONE) && sand[3] != PlayRecords.SAND_RULES) {
+			// 모래 규칙이 바뀌었다 (rules 칸이 없으면 그것을 적기 전의 sand-0.1·0.2): 점수의 뜻이 달라 모래 기록만 새로 시작한다
+			warnings.add("모래 규칙이 바뀌어 모래 기록은 새로 시작: 규칙 세대 " + sand[3] + " → " + PlayRecords.SAND_RULES + ", "
+					+ sandRecord);
+			sandRecord = PlayRecords.Sand.NONE;
+		}
+		return new PlayRecords(vs, so, sandRecord);
 	}
 
 	private static int indexOf(String[] names, String name) {

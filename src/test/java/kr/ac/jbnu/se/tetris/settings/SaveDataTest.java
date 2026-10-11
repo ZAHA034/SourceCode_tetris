@@ -18,6 +18,7 @@ import java.nio.file.AccessDeniedException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -492,6 +493,31 @@ class SaveDataTest {
 		assertFalse(d.save());
 		assertNotNull(d.problem());
 		assertEquals("x", Files.readString(notADir, StandardCharsets.UTF_8));
+	}
+
+	@Test
+	void warningsAfterOpeningReachTheReportOnceEach() throws IOException {
+		// 열 때의 경고 (망가진 값) 는 알리기 시작할 때 바로
+		write("format=tetris-save-1\ndas_ms=zzz\n");
+		SaveData broken = SaveData.open(dir);
+		List<String> heard = new ArrayList<>();
+		broken.reportWarnings(heard::add);
+		assertFalse(heard.isEmpty(), "열 때의 경고: " + broken.warnings());
+		assertEquals(broken.warnings().stream().distinct().toList(), heard);
+
+		// 연 뒤의 저장 실패: 생길 때마다, 같은 까닭은 한 번만 (화면에는 한 줄, 표준 오류에는 까닭)
+		Path notADir = dir.resolve("plain-file");
+		Files.writeString(notADir, "x", StandardCharsets.UTF_8);
+		SaveData d = SaveData.open(notADir);
+		List<String> later = new ArrayList<>();
+		d.reportWarnings(later::add);
+		int atOpen = later.size();
+		d.updateSettings(s -> s.withGhost(false));
+		assertEquals(atOpen + 1, later.size(), later.toString());
+		assertTrue(later.get(later.size() - 1).startsWith("저장 실패"), later.toString());
+		d.updateSettings(s -> s.withDasMs(120));
+		assertEquals(atOpen + 1, later.size(), "같은 까닭은 다시 알리지 않는다");
+		assertTrue(d.warnings().size() > later.size(), "경고 목록에는 모두 남는다");
 	}
 
 	@Test

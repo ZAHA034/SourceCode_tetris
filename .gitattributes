@@ -16,6 +16,9 @@ gradlew text eol=lf
 *.onnx binary
 *.png binary
 *.jpg binary
+# 학습 체크포인트(weights/**/*.pt)와 gzip 기록(*.jsonl.gz)도 원본 바이트 그대로 둔다.
+*.pt binary
+*.gz binary
 
 # 함께 배포하는 글꼴과 효과음(CREDITS.md)은 원본 바이트 그대로 둔다.
 *.otf binary

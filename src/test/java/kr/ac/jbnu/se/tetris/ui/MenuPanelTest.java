@@ -6,7 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Graphics2D;
+import java.awt.Rectangle;
+import java.awt.event.FocusEvent;
+import java.awt.event.FocusListener;
+import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import java.awt.event.KeyListener;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseListener;
 import java.awt.image.BufferedImage;
@@ -26,14 +31,16 @@ import kr.ac.jbnu.se.tetris.ai.AiCatalog;
 import kr.ac.jbnu.se.tetris.audio.Sfx;
 import kr.ac.jbnu.se.tetris.core.GameModel;
 import kr.ac.jbnu.se.tetris.settings.MenuMemory;
+import kr.ac.jbnu.se.tetris.settings.PlayRecords;
 import kr.ac.jbnu.se.tetris.settings.SaveData;
 import kr.ac.jbnu.se.tetris.settings.UserSettings;
 
 /**
  * 메뉴 (GAME.md 7장): 모드 셋(사람 대 AI, 혼자 연습, 모래 모드)을 키보드로 오가며 모드마다 그 설정만 지나가고, Enter 가
  * 그 모드의 판을 시작한다. 사람 대 AI 의 처음 난이도는 중급, 페르소나는 4·5단계에서만, AI 속도는 사용자 설정의 값이고 메뉴에서
- * 바꾸면 바로 저장한다. 고른 것은 메뉴 기억에 남아 다음에 그대로 열린다. 소리, 모델 상태, 설정·도움말 단추, 움직이는 장식.
- * 모델 묶음은 {@code models/manifest.json} 만 읽는다(모델 파일은 불러오지 않는다).
+ * 바꾸면 바로 저장한다. 고른 것은 메뉴 기억에 남아 다음에 그대로 열린다. 소리, 모델 상태, 설정·도움말 단추, 움직이는 장식,
+ * 누르고 있는 Enter 의 자동 반복, Shift+Tab, 창이 뒤에 있을 때 멈춤, 그려 둔 움직이지 않는 부분, 고른 난이도의 전적 한 줄,
+ * 기권 뒤의 짧은 알림. 모델 묶음은 {@code models/manifest.json} 만 읽는다(모델 파일은 불러오지 않는다).
  */
 class MenuPanelTest {
 
@@ -68,6 +75,22 @@ class MenuPanelTest {
 		for (int code : codes) {
 			menu.press(code);
 		}
+	}
+
+	/** 창이 보내는 것처럼 키 이벤트를 듣는 곳에 보낸다 (자동 반복 = 뗌 없이 다시 누름). */
+	private static void key(MenuPanel menu, int id, int code, int modifiers) {
+		KeyEvent e = new KeyEvent(menu, id, 0, modifiers, code, KeyEvent.CHAR_UNDEFINED);
+		for (KeyListener l : menu.getKeyListeners()) {
+			if (id == KeyEvent.KEY_PRESSED) {
+				l.keyPressed(e);
+			} else {
+				l.keyReleased(e);
+			}
+		}
+	}
+
+	private static void key(MenuPanel menu, int id, int code) {
+		key(menu, id, code, 0);
 	}
 
 	private static BufferedImage paint(MenuPanel menu, int w, int h) {
@@ -366,6 +389,180 @@ class MenuPanelTest {
 		bare.modelsChecked();
 		paint(bare, 1280, 720);
 		assertNull(none.personas().get(0).model(), "모델이 없어도 중립 페르소나로 그린다");
+	}
+
+	@Test
+	void anEnterStillHeldFromTheScreenBeforeDoesNotStartAGame() {
+		Started started = new Started();
+		MenuPanel menu = new MenuPanel(CATALOG, SaveData.inMemory(), started);
+		// 결과 카드에서 Enter 로 "메뉴로" 를 고르고 계속 누르고 있다: 창이 화면을 바꾸며 눌린 키를 넘긴다
+		menu.heldKeys(List.of(KeyEvent.VK_ENTER));
+		key(menu, KeyEvent.KEY_PRESSED, KeyEvent.VK_ENTER); // 운영체제의 자동 반복
+		key(menu, KeyEvent.KEY_PRESSED, KeyEvent.VK_ENTER);
+		assertTrue(started.games.isEmpty(), "누르고 있는 Enter 의 반복으로 판을 시작하지 않는다");
+		key(menu, KeyEvent.KEY_RELEASED, KeyEvent.VK_ENTER);
+		key(menu, KeyEvent.KEY_PRESSED, KeyEvent.VK_ENTER);
+		assertEquals(1, started.games.size(), "떼었다 다시 누르면 시작한다");
+		key(menu, KeyEvent.KEY_PRESSED, KeyEvent.VK_ENTER);
+		assertEquals(1, started.games.size(), "메뉴에서 누른 Enter 도 누르고 있으면 한 번");
+		key(menu, KeyEvent.KEY_RELEASED, KeyEvent.VK_ENTER);
+		key(menu, KeyEvent.KEY_PRESSED, KeyEvent.VK_UP);
+		key(menu, KeyEvent.KEY_PRESSED, KeyEvent.VK_UP);
+		assertEquals(MenuPanel.ROW_LEVEL, menu.focus(), "↑↓ 는 누르고 있으면 계속 옮겨 간다");
+		// 초점을 잃으면(다른 화면·창) 눌린 키 기록을 지운다: 그 사이에 뗀 키를 받지 못했어도 다음 눌림은 먹힌다
+		key(menu, KeyEvent.KEY_RELEASED, KeyEvent.VK_UP);
+		menu.heldKeys(List.of(KeyEvent.VK_SPACE));
+		for (FocusListener l : menu.getFocusListeners()) {
+			l.focusLost(new FocusEvent(menu, FocusEvent.FOCUS_LOST));
+		}
+		menu.select(MenuPanel.ROW_START, 0);
+		key(menu, KeyEvent.KEY_PRESSED, KeyEvent.VK_SPACE);
+		assertEquals(2, started.games.size());
+	}
+
+	@Test
+	void shiftTabGoesUpLikeInTheSettings() {
+		MenuPanel menu = new MenuPanel(CATALOG, SaveData.inMemory(), new Started());
+		key(menu, KeyEvent.KEY_PRESSED, KeyEvent.VK_TAB, InputEvent.SHIFT_DOWN_MASK);
+		assertEquals(MenuPanel.ROW_AI_SPEED, menu.focus(), "Shift+Tab 은 위 줄로");
+		key(menu, KeyEvent.KEY_RELEASED, KeyEvent.VK_TAB);
+		key(menu, KeyEvent.KEY_PRESSED, KeyEvent.VK_TAB);
+		assertEquals(MenuPanel.ROW_START, menu.focus(), "Tab 은 아래 줄로");
+	}
+
+	@Test
+	void aBackgroundWindowFreezesTheFallingBlocks() {
+		long[] now = { 600_000L };
+		MenuPanel menu = new MenuPanel(CATALOG, SaveData.inMemory(), new Started());
+		menu.clock = () -> now[0];
+		BufferedImage before = paint(menu, 1280, 720);
+		menu.windowActive(false);
+		now[0] += 5_000;
+		assertEquals(0, differences(before, paint(menu, 1280, 720)), "창이 뒤에 있는 동안 블록과 빛이 멈춘다");
+		menu.windowActive(true);
+		assertEquals(0, differences(before, paint(menu, 1280, 720)), "다시 앞에 오면 멈춘 자리에서 이어진다");
+		now[0] += 1_000;
+		assertTrue(differences(before, paint(menu, 1280, 720)) > 0, "그리고 다시 떨어진다");
+	}
+
+	@Test
+	void theRememberedStillPartLooksLikeAFreshPaint() {
+		long[] now = { 600_000L };
+		SaveData save = SaveData.inMemory();
+		MenuPanel menu = new MenuPanel(CATALOG, save, new Started());
+		menu.clock = () -> now[0];
+		menu.addLink("설정", () -> {
+		});
+		paint(menu, 1280, 720); // 움직이지 않는 부분을 그려 둔다
+		for (int step = 0; step < 4; step++) {
+			switch (step) {
+			case 1 -> menu.select(MenuPanel.ROW_LEVEL, 3); // 고른 것과 초점
+			case 2 -> save.updateSettings(u -> u.withColorBlind(true)); // 모드 카드의 블록 색
+			case 3 -> {
+				menu.select(MenuPanel.ROW_MODE, MenuPanel.Mode.SAND.ordinal());
+				save.updateRecords(r -> r.withSand(12_345, 4)); // 최고 점수 카드
+			}
+			default -> {
+				// 그대로
+			}
+			}
+			paint(menu, 1280, 720); // 바뀐 것을 그려 둔다 (꺾쇠는 이때부터 옮겨 간다)
+			now[0] += 1_000; // 꺾쇠가 다 옮겨 간 뒤
+			BufferedImage remembered = paint(menu, 1280, 720);
+			MenuPanel fresh = new MenuPanel(CATALOG, save, new Started());
+			fresh.clock = () -> now[0];
+			fresh.addLink("설정", () -> {
+			});
+			fresh.select(MenuPanel.ROW_MODE, menu.mode().ordinal());
+			if (step >= 1) {
+				fresh.select(MenuPanel.ROW_LEVEL, 3);
+			}
+			fresh.select(menu.focus(), step == 3 ? MenuPanel.Mode.SAND.ordinal() : step >= 1 ? 3 : 0);
+			assertEquals(0, differences(remembered, paint(fresh, 1280, 720)), "그려 둔 그림을 붙여도 같다 (" + step + ")");
+		}
+		// 그려 둔 그림 위에서도 누를 자리가 그대로다
+		click(menu, 150 + 30, 314 + 21); // 시작 단계 1
+		click(menu, 150 + 30, 314 + 21);
+		assertEquals(MenuPanel.ROW_SAND_LEVEL, menu.focus());
+	}
+
+	@Test
+	void theVersusCardShowsTheRecordOfTheChosenLevel() {
+		assertNull(MenuPanel.recordLine(PlayRecords.Versus.NONE), "한 판도 없으면 그리지 않는다");
+		assertEquals("전적 0승 2패", MenuPanel.recordLine(new PlayRecords.Versus(0, 2, 0, 0, 0, 0)), "이긴 적이 없으면 연승은 뺀다");
+		assertEquals("전적 3승 2패 · 최고 3연승", MenuPanel.recordLine(new PlayRecords.Versus(3, 2, 0, 1, 3, 41_000)));
+		assertEquals("전적 3승 2패 · 1무 · 최고 2연승", MenuPanel.recordLine(new PlayRecords.Versus(3, 2, 1, 0, 2, 41_000)));
+
+		long[] now = { 600_000L };
+		SaveData save = SaveData.inMemory();
+		save.updateSettings(u -> u.withEffects(UserSettings.EFFECTS_OFF)); // 떨어지는 블록 없이 견준다
+		MenuPanel menu = new MenuPanel(CATALOG, save, new Started());
+		menu.clock = () -> now[0];
+		int level = CATALOG.difficulties().get(1).id(); // 처음 고른 중급
+		assertNull(menu.versusRecordLine());
+		BufferedImage empty = paint(menu, 1280, 720); // 움직이지 않는 부분을 그려 둔다 (전적 없음)
+		save.updateRecords(r -> r.withVersus(level, PlayRecords.Outcome.WIN, 60_000).withVersus(level,
+				PlayRecords.Outcome.LOSS, 30_000));
+		assertEquals("전적 1승 1패 · 최고 1연승", menu.versusRecordLine());
+		BufferedImage shown = paint(menu, 1280, 720);
+		int changed = changedOnlyIn(empty, shown, new Rectangle(140, 570, 340, 40));
+		assertTrue(changed > 50, "기록이 바뀌면 그려 둔 부분을 다시 그리고, 시작 단추 왼쪽에만 보인다 (" + changed + ")");
+		MenuPanel fresh = new MenuPanel(CATALOG, save, new Started());
+		fresh.clock = () -> now[0];
+		assertEquals(0, differences(shown, paint(fresh, 1280, 720)), "그려 둔 그림도 새로 그린 것과 같다");
+
+		menu.select(MenuPanel.ROW_LEVEL, 0); // 초급: 한 판도 없다
+		assertNull(menu.versusRecordLine(), "고른 난이도의 전적만");
+		menu.select(MenuPanel.ROW_LEVEL, 1);
+		menu.select(MenuPanel.ROW_MODE, MenuPanel.Mode.SOLO.ordinal());
+		assertEquals("전적 1승 1패 · 최고 1연승", menu.versusRecordLine());
+		SaveData noRecords = SaveData.inMemory();
+		noRecords.updateSettings(u -> u.withEffects(UserSettings.EFFECTS_OFF));
+		MenuPanel bare = new MenuPanel(CATALOG, noRecords, new Started());
+		bare.clock = () -> now[0];
+		bare.select(MenuPanel.ROW_MODE, MenuPanel.Mode.SOLO.ordinal());
+		assertEquals(0, differences(paint(bare, 1280, 720), paint(menu, 1280, 720)), "혼자 연습 카드에는 그리지 않는다");
+	}
+
+	@Test
+	void aNoticeShowsBesideTheStartButtonForTwoSecondsThenGoes() {
+		long[] now = { 600_000L };
+		SaveData save = SaveData.inMemory();
+		save.updateSettings(u -> u.withEffects(UserSettings.EFFECTS_OFF));
+		MenuPanel menu = new MenuPanel(CATALOG, save, new Started());
+		menu.clock = () -> now[0];
+		BufferedImage before = paint(menu, 1280, 720);
+		assertNull(menu.noticeText());
+		menu.notice(TetrisApp.FORFEIT_RECORDED);
+		assertEquals(TetrisApp.FORFEIT_RECORDED, menu.noticeText());
+		Rectangle right = new Rectangle(800, 565, 335, 50); // 시작 단추(x 490~790) 오른쪽, 내용의 오른쪽 끝(1130)까지
+		BufferedImage shown = paint(menu, 1280, 720);
+		int full = changedOnlyIn(before, shown, right);
+		assertTrue(full > 300, "시작 단추 오른쪽에만 알약이 보인다 (" + full + ")");
+		now[0] += MenuPanel.NOTICE_MS - MenuPanel.NOTICE_FADE_MS / 2; // 끝에 옅어지는 중
+		assertEquals(TetrisApp.FORFEIT_RECORDED, menu.noticeText());
+		BufferedImage fading = paint(menu, 1280, 720);
+		assertTrue(changedOnlyIn(before, fading, right) > 0, "아직 보인다");
+		assertTrue(changedOnlyIn(shown, fading, right) > 0, "옅어진다");
+		now[0] += MenuPanel.NOTICE_FADE_MS;
+		assertNull(menu.noticeText(), MenuPanel.NOTICE_MS + "ms 뒤에는 없다");
+		assertEquals(0, differences(before, paint(menu, 1280, 720)), "사라진 뒤에는 알림 전과 같은 그림");
+		menu.notice(TetrisApp.FORFEIT_NOT_RECORDED);
+		assertEquals(TetrisApp.FORFEIT_NOT_RECORDED, menu.noticeText(), "새 알림");
+	}
+
+	/** 두 그림에서 다른 화소의 수. 사각형 {@code r} 밖에 다른 화소가 있으면 실패한다. */
+	private static int changedOnlyIn(BufferedImage a, BufferedImage b, Rectangle r) {
+		int n = 0;
+		for (int y = 0; y < a.getHeight(); y++) {
+			for (int x = 0; x < a.getWidth(); x++) {
+				if (a.getRGB(x, y) != b.getRGB(x, y)) {
+					assertTrue(r.contains(x, y), "바뀐 화소 (" + x + ", " + y + ") 가 " + r + " 밖에 있다");
+					n++;
+				}
+			}
+		}
+		return n;
 	}
 
 	private static int differences(BufferedImage a, BufferedImage b) {

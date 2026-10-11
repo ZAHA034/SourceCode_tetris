@@ -8,6 +8,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -67,9 +68,18 @@ final class SoundBank {
 		return generate(Samples::load);
 	}
 
-	/** 녹음을 {@code loader}(이름 → 표본, 없으면 null)로 읽어 모든 효과음을 만든다. 시험은 녹음을 빼거나 바꿔 넣는다. */
+	/**
+	 * 녹음을 {@code loader}(이름 → 표본, 없으면 null)로 읽어 모든 효과음을 만든다. 시험은 녹음을 빼거나 바꿔 넣는다. loader 가
+	 * null 을 돌려주면 말없이 합성음을 쓴다(까닭은 loader 가 알린다, {@link Samples#load}). 예외를 던지면 합성음을 쓰고 그
+	 * 예외를 녹음 이름마다 한 번 표준 오류에 남긴다.
+	 */
 	static SoundBank generate(Function<String, float[]> loader) {
-		Recordings rec = new Recordings(loader);
+		return generate(loader, System.err::println);
+	}
+
+	/** {@link #generate(Function)} 와 같지만 loader 가 던진 예외의 알림을 {@code warn} 에 넘긴다 (시험이 알림을 받아 본다). */
+	static SoundBank generate(Function<String, float[]> loader, Consumer<String> warn) {
+		Recordings rec = new Recordings(loader, warn);
 		Sfx[] all = Sfx.values();
 		float[][][] c = new float[all.length][][];
 		double[][] loss = new double[all.length][];
@@ -265,12 +275,15 @@ final class SoundBank {
 	/** 한 번 만들 때 쓰는 녹음 읽기 (같은 녹음을 여러 변형이 쓰면 한 번만 읽는다). 만드는 스레드 하나만 쓴다. */
 	private static final class Recordings {
 		private final Function<String, float[]> loader;
+		/** loader 가 던진 예외를 알릴 곳. */
+		private final Consumer<String> warn;
 		private final Map<String, float[]> cache = new HashMap<>();
 		/** 지금 만드는 소리가 녹음을 썼는가. */
 		boolean used;
 
-		Recordings(Function<String, float[]> loader) {
+		Recordings(Function<String, float[]> loader, Consumer<String> warn) {
 			this.loader = loader;
+			this.warn = warn;
 		}
 
 		/** 녹음의 사본 (고쳐도 된다), 없으면 null. */
@@ -280,6 +293,7 @@ final class SoundBank {
 				try {
 					x = loader.apply(name);
 				} catch (RuntimeException e) {
+					Samples.warnOnce(name, String.valueOf(e), warn);
 					x = null; // 합성음으로 대신한다
 				}
 				cache.put(name, x == null || x.length == 0 ? null : x);

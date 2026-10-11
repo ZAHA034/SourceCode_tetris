@@ -90,6 +90,38 @@ class HelpPanelTest {
 	}
 
 	@Test
+	void theHelpTellsHowGamesEndAndHowToForfeit() {
+		// 모래 모드의 끝나는 조건은 메뉴·판 옆 목표 카드와 같은 말 (판의 점선)
+		assertTrue(List.of(HelpPanel.SAND_LINES).contains("점선 위까지 쌓이면 끝나요"));
+		assertTrue(List.of(MenuPanel.SAND_RULES).contains("모래가 점선 위까지 쌓이면 끝나요"));
+		assertTrue(MenuPanel.SAND_RULES[2].contains("콤보 배율"), "판 옆 카드의 이름과 같다: " + MenuPanel.SAND_RULES[2]);
+		// 지우기 규칙(sand-0.3: 양쪽 벽을 이은 덩어리가 640알 이상)은 판 옆 목표 카드와 같은 말이다. 얇은 띠가 있으면 목표 카드가
+		// 밝히는 낱말("두툼하게")도 들어 있다
+		assertEquals(SandHud.GOAL_LINES[0], MenuPanel.SAND_RULES[1]);
+		assertEquals(SandHud.GOAL_LINES[0], HelpPanel.SAND_LINES[1] + " " + HelpPanel.SAND_LINES[2], "도움말은 두 줄로 나눠 쓴다");
+		assertTrue(SandHud.GOAL_LINES[0].contains(SandHud.GOAL_MARK), SandHud.GOAL_LINES[0]);
+		// 기권은 두 번, 같은 판 다시는 같은 블록 순서, AI 속도·페르소나·기준 AI
+		assertTrue(HelpPanel.SUBTITLE.contains("Esc를 두 번") && HelpPanel.SUBTITLE.contains("기권(패배)"), HelpPanel.SUBTITLE);
+		assertTrue(HelpPanel.SUBTITLE.contains("같은 판 다시") && HelpPanel.SUBTITLE.contains("같은 블록 순서"));
+		for (String word : new String[] { "AI 속도", "페르소나", "기준 AI" }) {
+			assertTrue(HelpPanel.CONTROLS_NOTE.contains(word), word);
+		}
+		// 조작 카드의 마지막 줄 아래(가상 화면 y 470~500)에 그 한 줄이 그려진다
+		BufferedImage img = paint(new HelpPanel(UserSettings::defaults, () -> {
+		}), 1280, 720);
+		int lit = 0;
+		for (int y = 476; y < 492; y++) {
+			for (int x = 80; x < 400; x++) {
+				int rgb = img.getRGB(x, y);
+				if (((rgb >> 16) & 0xFF) + ((rgb >> 8) & 0xFF) + (rgb & 0xFF) > 3 * 90) {
+					lit++;
+				}
+			}
+		}
+		assertTrue(lit > 100, "조작 카드 아래 줄: " + lit);
+	}
+
+	@Test
 	void picturesUseTheColourBlindPaletteWhenItIsOn() {
 		// 같은 색이 이어지면 사라지는 모래 그림은 색약 색상을 켠 사람에게 그 색으로 보여야 한다
 		SaveData data = SaveData.inMemory();

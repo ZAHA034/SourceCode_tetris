@@ -595,8 +595,18 @@ final class Theme {
 		g.setStroke(old);
 	}
 
-	/** 둥근 카드: 면 색으로 채우고 얇은 테두리. */
+	/**
+	 * 둥근 카드: 면 색으로 채우고 얇은 테두리(1.2 화소). 같은 카드를 거듭 그리면 미리 그려 둔 조각 그림을 붙이므로 프레임마다 불러도
+	 * 싸다({@link ThemeCard}). 조각 그림으로 그릴 수 없으면 {@link #cardDirect} 로 바로 그린다.
+	 */
 	static void card(Graphics2D g, double x, double y, double w, double h, double r, Color fill, Color border) {
+		if (!ThemeCard.draw(g, x, y, w, h, r, fill, border)) {
+			cardDirect(g, x, y, w, h, r, fill, border);
+		}
+	}
+
+	/** {@link #card} 의 예전 그리기 그대로: 안티앨리어싱 도형을 지금 변환과 합성으로 바로 그린다 (조각 그림을 못 쓸 때와 비교용). */
+	static void cardDirect(Graphics2D g, double x, double y, double w, double h, double r, Color fill, Color border) {
 		RoundRectangle2D.Double shape = new RoundRectangle2D.Double(x, y, w, h, r, r);
 		g.setColor(fill);
 		g.fill(shape);
@@ -636,14 +646,9 @@ final class Theme {
 	 * 모양이다. {@code keys} 는 {키, 설명} 짝들이고 {@code c} 는 칸 크기(화소)다.
 	 */
 	static void keys(Graphics2D g, String[][] keys, double cx, double baseline, int c) {
-		g.setFont(font(Math.max(13, 0.48 * c), true));
+		g.setFont(keysFont(c));
 		FontMetrics fm = g.getFontMetrics();
-		double total = 0;
-		for (String[] k : keys) {
-			total += fm.stringWidth(k[0]) + 0.6 * c + 0.25 * c + fm.stringWidth(k[1]) + 0.9 * c;
-		}
-		total -= 0.9 * c;
-		double kx = cx - total / 2;
+		double kx = cx - keysWidth(fm, keys, c) / 2;
 		for (String[] k : keys) {
 			double kw = fm.stringWidth(k[0]) + 0.6 * c;
 			card(g, kx, baseline - 0.62 * c, kw, 0.85 * c, 0.3 * c, SURFACE_HI, BORDER);
@@ -654,6 +659,27 @@ final class Theme {
 			g.drawString(k[1], (float) kx, (float) baseline);
 			kx += fm.stringWidth(k[1]) + 0.9 * c;
 		}
+	}
+
+	/**
+	 * {@link #keys} 가 그릴 키 안내 한 줄의 너비 (같은 글꼴, 같은 간격): 첫 키 상자의 왼쪽 끝부터 마지막 설명의 끝까지. 카드 너비를
+	 * 키 안내에 맞출 때 쓴다(결과 카드). {@code g} 의 글꼴은 바꾸지 않는다.
+	 */
+	static double keysWidth(Graphics2D g, String[][] keys, int c) {
+		return keysWidth(g.getFontMetrics(keysFont(c)), keys, c);
+	}
+
+	private static double keysWidth(FontMetrics fm, String[][] keys, int c) {
+		double total = 0;
+		for (String[] k : keys) {
+			total += fm.stringWidth(k[0]) + 0.6 * c + 0.25 * c + fm.stringWidth(k[1]) + 0.9 * c;
+		}
+		return total - 0.9 * c;
+	}
+
+	/** 키 안내의 글꼴: 칸 크기의 0.48 배(13 화소 이상), 굵게. */
+	private static Font keysFont(int c) {
+		return font(Math.max(13, 0.48 * c), true);
 	}
 
 	/** 지금 글꼴로 {@code cx} 가운데에 그린다 ({@link #text} 의 CENTER). */

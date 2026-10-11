@@ -244,6 +244,7 @@ class SandSessionTest {
 		s.speaker(heard);
 		s.start();
 		try {
+			assertFalse(s.threadDone(), "진행 스레드가 돈다");
 			now.set(ms(3_001)); // 카운트다운이 끝났다. 사람 입력이 없어도 블록이 내려와 쌓인다
 			for (long t = 3_001; !s.over() && t < 200_000; t += 500) {
 				now.set(ms(t));
@@ -251,8 +252,10 @@ class SandSessionTest {
 			}
 			await(s::over, "넘쳐서 끝남");
 			await(() -> overs.get() == 1, "끝났다고 한 번 알림");
+			// 결과 카드를 띄워 둔 동안(아직 떠나지 않음) 진행 스레드가 1ms 마다 깨어나지 않는다
+			await(s::threadDone, "끝 처리를 한 번 한 뒤 진행 스레드가 스스로 끝난다");
 		} finally {
-			s.quit(); // 메뉴로: 이미 더했으므로 다시 더하지 않는다
+			s.quit(); // 메뉴로: 이미 더했으므로 다시 더하지 않는다 (이미 끝난 스레드여도 된다)
 		}
 		PlayRecords.Sand rec = save.records().sand();
 		assertEquals(1, rec.games(), "한 판");
@@ -386,9 +389,10 @@ class SandSessionTest {
 
 	@Test
 	void aClearSoundsOnceAndALevelUpSoundsAtThirtySeconds() {
-		// 빨간 띠가 왼쪽 벽에 한 줄 모자라게 놓였다: 띠의 왼쪽 끝이 빈 열로 무너져 내리면 곧 양쪽 벽을 잇는다
+		// 빨간 띠(알갱이 9행 × 78열 = 702알, 지우기 문턱 640 이상)가 왼쪽 벽에 두 줄 모자라게 놓였다: 띠의 왼쪽 끝이 빈 열로
+		// 무너져 내리면 곧 양쪽 벽을 잇는다
 		SandField f = SandField.standard(33L);
-		for (int y = SandRules.HEIGHT - SandRules.GRAIN; y < SandRules.HEIGHT; y++) {
+		for (int y = SandRules.HEIGHT - SandRules.GRAIN - 1; y < SandRules.HEIGHT; y++) {
 			for (int x = 2; x < SandRules.WIDTH; x++) {
 				f.set(y, x, Grain.of(SandColor.RED, (x + y) & 3, y % SandRules.GRAIN, x % SandRules.GRAIN));
 			}
@@ -437,6 +441,64 @@ class SandSessionTest {
 		assertEquals(2, save.records().sand().games());
 	}
 
+	@Test
+	void aNewRecordIsJudgedAgainstWhatAnotherWindowSavedMeanwhile(@TempDir Path dir) {
+		// 같은 게임을 둘 켰다: 이 창은 판을 시작할 때 최고 100점을 읽었고, 판 도중 다른 창이 같은 파일에 5,000점을 남겼다
+		SaveData save = SaveData.open(dir);
+		save.updateRecords(r -> r.withSand(100, 2));
+		SaveData other = SaveData.open(dir);
+		SandField f = stripes(37L, 40, SandRules.HEIGHT - SandRules.GRAIN);
+		redBand(f); // 시작하자마자 640점, 그 뒤 곧 넘친다
+		SandSession s = new SandSession(SandGame.fromField(37L, 1, save.records().sand().bestScore(), f), save, x -> {
+		}, () -> 0L);
+		Heard heard = new Heard();
+		s.speaker(heard);
+		other.updateRecords(r -> r.withSand(5_000, 3));
+		dropUntilOver(s);
+		assertTrue(s.game().score() > 100 && s.game().score() < 5_000, "판을 시작할 때의 최고보다만 높다: " + s.game().score());
+		s.finishIfOver();
+		assertTrue(s.recorded());
+		assertFalse(s.newBest(), "다른 창이 그사이 남긴 5,000점이 더하기 바로 전의 최고다");
+		assertEquals(0, heard.count(Sfx.NEW_RECORD), "새 기록 소리도 없다");
+		assertEquals(1, heard.count(Sfx.KO));
+		assertEquals(new PlayRecords.Sand(3, 5_000, Math.max(3, s.game().maxMultiplier())), s.records().sand(),
+				"다시 읽은 파일 위에 더했다");
+		assertEquals(5_000, s.previousBest());
+		assertEquals(5_000, s.bestScore(s.game().score()), "결과 카드의 최고는 더한 뒤의 기록");
+
+		// 다른 창이 남긴 점수가 이 판보다 낮으면 새 기록이고, 이전 최고는 그 점수다(판을 시작할 때의 100점이 아니다)
+		SaveData mine = SaveData.open(dir.resolve("b"));
+		mine.updateRecords(r -> r.withSand(100, 2));
+		SaveData theirs = SaveData.open(dir.resolve("b"));
+		SandSession beat = new SandSession(withRedBand(38L, mine.records().sand().bestScore()), mine, x -> {
+		}, () -> 0L);
+		theirs.updateRecords(r -> r.withSand(300, 2));
+		for (int t = 0; t < 10; t++) {
+			beat.advance(null, false);
+		}
+		assertEquals(100, beat.previousBest(), "기록에 더하기 전에는 판을 시작할 때의 최고");
+		beat.quit();
+		assertTrue(beat.newBest(), "640점 > 다른 창의 300점");
+		assertEquals(300, beat.previousBest(), "새 기록을 판단한 기준");
+		assertEquals(640, beat.records().sand().bestScore());
+		assertEquals(640, beat.bestScore(0));
+	}
+
+	@Test
+	void aGameThatWasLeftMakesNoMoreSoundsButIsStillRecorded() {
+		SaveData save = SaveData.inMemory();
+		Heard heard = new Heard();
+		SandSession s = new SandSession(nearlyFull(36L, 0), save, x -> {
+		}, () -> 0L);
+		s.speaker(heard);
+		s.stop(); // 판을 떠났다: 진행 스레드가 멈추기 전의 마지막 틱도, 막 끝난 판의 끝 처리도 소리 없이 지나간다
+		dropUntilOver(s);
+		s.finishIfOver();
+		assertEquals(List.of(), heard.cues, "떠난 판은 부서짐·게임 끝 소리를 내지 않는다(메뉴 위로 남지 않게)");
+		assertTrue(s.recorded(), "기록은 그대로 남긴다");
+		assertEquals(1, save.records().sand().games());
+	}
+
 	// ------------------------------------------------------------------ 효과 사건
 
 	@Test
@@ -481,11 +543,11 @@ class SandSessionTest {
 
 	@Test
 	void aSecondClearWhileTheFirstStillFlashesGetsOnlyItsOwnGrains() {
-		// 아래의 빨간 띠는 시작하자마자 반짝이고(200ms), 그 위에 얹힌 파란 띠(왼쪽 벽에 한 줄 모자람)의 왼쪽 끝이 빈 열로
-		// 무너져 벽에 닿으면 따로 지워진다
+		// 아래의 빨간 띠는 시작하자마자 반짝이고(200ms), 그 위에 얹힌 파란 띠(알갱이 9행 × 79열 = 711알, 왼쪽 벽에 한 줄
+		// 모자람)의 왼쪽 끝이 빈 열로 무너져 벽에 닿으면 따로 지워진다
 		SandField f = SandField.standard(42L);
 		redBand(f);
-		for (int y = SandRules.HEIGHT - 2 * SandRules.GRAIN; y < SandRules.HEIGHT - SandRules.GRAIN; y++) {
+		for (int y = SandRules.HEIGHT - 2 * SandRules.GRAIN - 1; y < SandRules.HEIGHT - SandRules.GRAIN; y++) {
 			for (int x = 1; x < SandRules.WIDTH; x++) {
 				f.set(y, x, Grain.of(SandColor.BLUE, (x + y) & 3, y % SandRules.GRAIN, x % SandRules.GRAIN));
 			}
@@ -512,6 +574,39 @@ class SandSessionTest {
 			assertEquals(SandColor.BLUE, Grain.color(s.game().grain(i / SandRules.WIDTH, i % SandRules.WIDTH)));
 		}
 		assertTrue(blue.at() > 0 && blue.at() < SandRules.FLASH_MS);
+	}
+
+	/**
+	 * 얇은 띠(양쪽 벽을 이었지만 640알이 안 되는 덩어리)가 판에 나타난 판 시각을 적고, 띠가 모두 사라지면 지운다(화면이 표시를
+	 * 천천히 들인다). 처음 판: 맨 아래 세 행 파랑(240알)과 그 위에 떠 있는 파랑 다섯 행(400알). 둘 다 양쪽 벽을 잇지만 얇다.
+	 * 떠 있는 줄이 내려와 아래 띠에 닿으면 640알이 되어 지워진다.
+	 */
+	@Test
+	void theSessionNotesWhenAThinBandAppearsAndForgetsItWhenTheBandGoes() {
+		SandField f = SandField.standard(61L);
+		for (int y = SandRules.HEIGHT - 40; y < SandRules.HEIGHT; y++) {
+			if (y >= SandRules.HEIGHT - 35 && y < SandRules.HEIGHT - 3) {
+				continue;
+			}
+			for (int x = 0; x < SandRules.WIDTH; x++) {
+				f.set(y, x, Grain.of(SandColor.BLUE, (x + y) & 3, y % SandRules.GRAIN, x % SandRules.GRAIN));
+			}
+		}
+		SandSession s = new SandSession(SandGame.fromField(61L, 1, 0, f), SaveData.inMemory(), x -> {
+		}, () -> 0L);
+		assertEquals(0, s.game().clears());
+		assertEquals(SandRules.MIN_CLEAR_GRAINS, s.game().thinGrains(), "얇은 띠 둘 (240 + 400알)");
+		assertEquals(0, s.thinSince(), "처음 판부터 있던 띠는 0ms 부터");
+		for (int t = 0; t < 1_000 && s.game().clears() == 0; t++) {
+			s.advance(null, false);
+			if (s.game().clears() == 0) {
+				assertEquals(0, s.thinSince(), "띠가 남아 있는 동안은 그대로");
+			}
+		}
+		assertEquals(1, s.game().clears(), "떠 있던 줄이 내려와 닿으면 640알이 되어 지운다");
+		assertEquals(SandRules.MIN_CLEAR_GRAINS, s.game().lastClear().grains());
+		assertEquals(0, s.game().thinGrains());
+		assertEquals(SandSession.NO_THIN, s.thinSince(), "띠가 사라지면 지운다");
 	}
 
 	@Test

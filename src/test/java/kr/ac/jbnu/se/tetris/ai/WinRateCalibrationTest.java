@@ -211,7 +211,8 @@ class WinRateCalibrationTest {
 		double tolP = fx.tolerance("p_onnx");
 		double tolCal = fx.tolerance("p_cal");
 		double tolEnd = fx.tolerance("p_cal_end_to_end");
-		assertTrue(tolP <= 1e-7 && tolCal <= 1e-9 && tolEnd <= 1e-7, "허용 오차 " + fx.header.get("tolerance"));
+		// p 는 CPU 마다 onnxruntime 커널이 달라 다른 ONNX 픽스처와 같은 1e-5, 보정값은 그 차이를 키우므로 1e-4 까지 (TRAINING.md 10.12)
+		assertTrue(tolP <= 1e-5 && tolCal <= 1e-9 && tolEnd <= 1e-4, "허용 오차 " + fx.header.get("tolerance"));
 		try (WinRate win = WinRate.load(BUNDLE, 1)) {
 			assertNull(win.calibrationProblem());
 			WinCalibration cal = win.calibration();

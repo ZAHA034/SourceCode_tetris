@@ -296,8 +296,10 @@ final class BattleFx {
 	}
 
 	/**
-	 * 하드드롭 꼬리 (SPEC V5, 내려온 줄 ≥ 2): 블록의 열마다 떨어지기 전 자리에서 놓인 자리까지 세로 띠. 위는 투명, 아래는 알파
-	 * 0.35(1 − u)², 너비 (c − 4)(1 − 0.5u), 블록 색을 흰색과 반씩. 110ms. 더미 아래에 그리므로 칸을 가리지 않는다.
+	 * 하드드롭 꼬리 (SPEC V5, 내려온 줄 ≥ 2): 블록의 열마다 떨어지기 전 자리에서 내려앉은 자리({@link GameSession.LockFx#landed},
+	 * 줄을 지우기 전의 자리)까지 세로 띠. 그래서 칸이 모두 지워진 하드드롭(세로 I 의 테트리스 등)에도 꼬리가 있고, 아래 줄이 지워져도
+	 * 꼬리는 블록이 실제로 내려앉은 곳(줄 지우기 번쩍임과 같은 자리)에서 끝난다. 위는 투명, 아래는 알파 0.35(1 − u)², 너비
+	 * (c − 4)(1 − 0.5u), 블록 색을 흰색과 반씩. 110ms. 더미 아래에 그리므로 칸을 가리지 않는다.
 	 */
 	static void trail(Graphics2D g, GameSession s, int i, BattleGeo geo, long now, BattleStyle st, double dy) {
 		double fm = st.flash(i);
@@ -319,9 +321,10 @@ final class BattleFx {
 		}
 	}
 
-	private static void drawTrail(Graphics2D g, GameSession.LockFx e, BattleGeo geo, double u, ColorPalettes.Look look,
-			double fm, double dy) {
-		int[][] cells = e.cells();
+	/** 고정 {@code e} 의 꼬리를 진행 {@code u}(0~1)로 그린다 (시험이 바로 부른다). */
+	static void drawTrail(Graphics2D g, GameSession.LockFx e, BattleGeo geo, double u, ColorPalettes.Look look, double fm,
+			double dy) {
+		int[][] cells = e.landed();
 		int c = geo.c();
 		double w = (c - 4) * (1 - 0.5 * u);
 		Color col = Fx.lighter(look.piece(e.code()), 0.5);

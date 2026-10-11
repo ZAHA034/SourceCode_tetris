@@ -21,8 +21,9 @@ import kr.ac.jbnu.se.tetris.settings.KeyBindings;
  * 글자 역할을 쓴다. 판이 끝난 뒤와 멈춘 동안의 움직임은 판의 실제 시간 시계({@link SandSession#clockNanos()})로 잰다.
  * <p>
  * 결과 카드에는 단추 셋이 있다: <b>다시 하기</b>(새 시드), <b>같은 판 다시</b>(같은 시드), <b>메뉴로</b>. 대전 화면의 결과
- * 카드와 같이 이동 키(←→)로 고르고 다시 하기 키(Enter·R)로 정한다. 처음에는 다시 하기가 골라져 있어 Enter 는 예전처럼 다시
- * 하기다. Esc 는 언제나 메뉴로, "같은 판 다시" 키(S)는 창이 듣는다. 마우스로 눌러도 된다.
+ * 카드와 같이 이동 키(←→)로 고르고 확인 키(Enter)로 정한다. 처음에는 다시 하기가 골라져 있어 Enter 는 예전처럼 다시 하기다.
+ * 다시 하기의 다른 키(R)는 언제나 다시 하기, Esc 는 언제나 메뉴로. 같은 판 다시도 ←→ 로 고르고 Enter 로 정한다(따로 된 키는
+ * 없다). 마우스로 눌러도 된다. 아래 키 안내는 대전 결과 카드와 같다({@link BattleResult#keyHints}). 전체 화면 키는 창이 듣는다.
  */
 final class SandCards {
 
@@ -41,6 +42,11 @@ final class SandCards {
 	/** 결과 카드: 들어오는 시간, 숫자가 올라가는 시간 (ms). */
 	static final int CARD_IN_MS = 260;
 	static final int COUNT_MS = 400;
+	/**
+	 * 결과 카드의 끝난 이유. 모래 판은 정착한 모래가 판의 점선(넘침 선) 위까지 쌓일 때만 끝난다(오류로 멈춘 판은 오류 카드다).
+	 * 대전 결과 카드의 "꼭대기까지 쌓임", 메뉴·도움말·목표 카드의 "점선 위까지 쌓이면 끝나요" 와 같은 말이다.
+	 */
+	static final String OVER_REASON = "점선 위까지 쌓임";
 
 	private SandCards() {
 	}
@@ -190,7 +196,9 @@ final class SandCards {
 
 	/**
 	 * 결과 카드 (SPEC V10 의 움직임): 0.26초 동안 커지며(0.94 → 1) 나타나고, 제목이 1.25 → 1 로 자리 잡고, 점수가 0.4초 동안
-	 * 올라가고, 통계 줄이 차례로(0.12초 + 줄마다 0.04초) 떠오른다. 아래에 단추 셋(다시 하기, 같은 판 다시, 메뉴로)과 키 안내.
+	 * 올라가고, 통계 줄이 차례로(0.12초 + 줄마다 0.04초) 떠오른다. 점수 아래 한 줄은 끝난 이유 · 최고(새 기록이면 이전 최고) ·
+	 * 시간이다. 아래에 단추 셋(다시 하기, 같은 판 다시, 메뉴로)과 키 안내(대전 결과 카드와 같은 안내,
+	 * {@link BattleResult#keyHints}). 카드 너비는 14c 이고, 키 안내나 이유 줄이 들어가지 않으면 그만큼 넓힌다.
 	 *
 	 * @param age     카드가 뜬 뒤 (ms)
 	 * @param focus   고른 단추 ({@link #RETRY}, {@link #SAME_SEED}, {@link #MENU})
@@ -199,7 +207,15 @@ final class SandCards {
 	static void result(Graphics2D g, int w, int h, int c, SandSession session, SandSnapshot s, long age, int focus,
 			boolean accepting, Rectangle[] buttons) {
 		veil(g, w, h, (float) (0.62 * Motion.clamp01(age / (double) CARD_IN_MS)));
-		double cw = 14 * c;
+		// 새 기록: 기록에 더했으면 플레이 기록의 판단(더하기 바로 전의 저장 파일과 비교, 첫 판은 아님), 아직이면 판의 판단(같은 규칙)
+		boolean best = session.recorded() ? session.newBest() : s.newBest();
+		String record = best ? "이전 최고 " + SandPanel.number(session.previousBest())
+				: "최고 " + SandPanel.number(session.bestScore(s.best()));
+		String meta = OVER_REASON + "  ·  " + record + "  ·  " + SandPanel.clockMs(s.time());
+		double metaPx = Math.max(12, 0.5 * c);
+		String[][] hints = BattleResult.keyHints(session.human.keys());
+		double cw = Math.max(14 * c, Math.max(BattleResult.keysWidth(g, hints, c), Theme.Type.BODY.width(g, meta, metaPx))
+				+ 1.6 * c); // 키 안내와 이유 줄이 카드 안에 들어가게 (대전 결과 카드와 같은 방법)
 		double ch = 15.6 * c;
 		double x = (w - cw) / 2;
 		double y = (h - ch) / 2;
@@ -210,8 +226,6 @@ final class SandCards {
 		if (fade != null) {
 			g.setComposite(fade);
 		}
-		// 새 기록: 기록에 더했으면 플레이 기록의 판단(첫 판은 아님), 아직이면 판의 판단(같은 규칙)
-		boolean best = session.recorded() ? session.newBest() : s.newBest();
 		Color tc = best ? Theme.GOLD : Theme.SAND;
 		Theme.card(g, x, y, cw, ch, 0.9 * c, Theme.SURFACE, Theme.BORDER);
 		Theme.glow(g, x, y, cw, ch, 0.9 * c, tc, 0.7);
@@ -222,7 +236,7 @@ final class SandCards {
 		double ty = y + 1.95 * c;
 		AffineTransform t0 = SandFx.scaleAbout(g, tx, ty - 0.5 * c, titleScale);
 		g.setColor(tc);
-		Theme.Type.TITLE.draw(g, best ? "새 기록!" : "게임 끝", 1.45 * c, tx, ty, Theme.Align.CENTER);
+		Theme.Type.TITLE.draw(g, best ? SandHud.NEW_BEST : "게임 끝", 1.45 * c, tx, ty, Theme.Align.CENTER);
 		g.setTransform(t0);
 
 		// 점수: 0.4초 동안 올라간다
@@ -230,10 +244,8 @@ final class SandCards {
 		g.setColor(best ? Theme.GOLD : Theme.TEXT);
 		SandHud.displayNumber(g, SandPanel.number(Math.round(s.score() * count)), 2.5 * c, tx, y + 4.65 * c,
 				Theme.Align.CENTER);
-		String before = best ? "이전 최고 " + SandPanel.number(session.startBest()) : "최고 " + SandPanel.number(s.best());
 		g.setColor(Theme.LABEL);
-		Theme.Type.BODY.draw(g, before + "  ·  " + SandPanel.clockMs(s.time()), Math.max(12, 0.5 * c), tx, y + 5.6 * c,
-				Theme.Align.CENTER);
+		Theme.Type.BODY.draw(g, meta, metaPx, tx, y + 5.6 * c, Theme.Align.CENTER);
 
 		// 통계 줄: 차례로 떠오른다
 		String[][] rows = { { "단계", session.startLevel() == s.level() ? String.valueOf(s.level())
@@ -267,13 +279,9 @@ final class SandCards {
 		Theme.Type.BODY.draw(g, "시드 " + session.seed(), Math.max(11, 0.4 * c), tx, rowY + rows.length * step + 0.05 * c,
 				Theme.Align.CENTER);
 
-		// 단추 셋
+		// 단추 셋과 키 안내 ("← → 고르기 · Enter 확인 · R 다시 하기 · Esc 메뉴로", 지금 키 묶음의 키 이름)
 		buttons(g, x, y + ch - 3.35 * c, cw, c, focus, accepting, g.getTransform(), buttons);
-		KeyBindings keys = session.human.keys();
-		Theme.keys(g, new String[][] {
-				{ keys.describe(KeyAction.MOVE_LEFT, 1) + " " + keys.describe(KeyAction.MOVE_RIGHT, 1), "고르기" },
-				{ keys.describe(KeyAction.RETRY, 1), "확인" }, { keys.describe(KeyAction.MENU, 1), "메뉴로" } }, tx,
-				y + ch - 0.85 * c, c);
+		Theme.keys(g, hints, tx, y + ch - 0.85 * c, c);
 		g.setComposite(oc);
 		g.setTransform(old);
 	}

@@ -657,7 +657,10 @@ def parity_cases(spec: dict, test: dict, timed_dir: Path, onnx_path: Path, n_gam
 FIXTURE_FORMAT = "winprob-calibration-fixture-1"
 FIXTURE_DIR = ROOT / "fixtures" / "winprob_calibration"
 FIXTURE_FILE = "cases.jsonl"
-FIXTURE_TOLERANCE = {"p_cal": 1e-12, "p_onnx": 1e-7, "p_cal_end_to_end": 1e-7}
+# p_cal 은 같은 double 식이라 빡빡하게 둔다. p_onnx 는 다른 ONNX 픽스처와 같은 1e-5 다: onnxruntime 의 합성곱 커널이 CPU 마다
+# 다르게 묶어 더하므로(AVX-512 와 AVX2, ARM) float32 출력이 약 2e-7 까지 달라질 수 있다. 보정이 p 의 차이를 최대 약 12배
+# 키우므로 p_cal_end_to_end 는 parity_cases.json 과 같은 1e-4 다. 이 PC(AVX-512)에서는 두 차이가 모두 0 에 가깝다.
+FIXTURE_TOLERANCE = {"p_cal": 1e-12, "p_onnx": 1e-5, "p_cal_end_to_end": 1e-4}
 # 보정 파일에서 계산에 쓰는 항목 (Java WinCalibration.parse 가 읽는 것). 나머지(맞춘 자료, 성적, 설명)는 픽스처에 넣지 않는다.
 SPEC_KEYS = ("format", "candidate", "kind", "eps", "k", "tau_ms", "coefficients", "edges", "log_scale", "model", "model_sha256")
 # 고른 보정층(speed5)은 계수 4개가 0 이다. 식의 모든 항과 구간 온도(rbin_temperature)도 Java 에서 확인하려고 계수를 지어낸

@@ -271,6 +271,35 @@ class ThemeTest {
 	}
 
 	@Test
+	void keysWidthIsTheWidthOfTheDrawnKeyRow() {
+		// 결과 카드가 키 안내에 맞춰 너비를 정할 때 쓴다: 그린 줄의 왼쪽 끝(첫 키 상자)부터 오른쪽 끝(마지막 설명)까지
+		String[][] keys = { { "R", "다시 하기" }, { "S", "같은 판 다시" }, { "Esc", "메뉴로" } };
+		for (int c : new int[] { 18, 24, 36 }) {
+			BufferedImage img = new BufferedImage(1600, 200, BufferedImage.TYPE_INT_RGB);
+			Graphics2D g = img.createGraphics();
+			Theme.antialias(g);
+			Font before = g.getFont();
+			double w = Theme.keysWidth(g, keys, c);
+			assertSame(before, g.getFont(), "g 의 글꼴은 바꾸지 않는다");
+			Theme.keys(g, keys, 800, 100, c);
+			g.dispose();
+			int left = img.getWidth();
+			int right = -1;
+			for (int y = 0; y < img.getHeight(); y++) {
+				for (int x = 0; x < img.getWidth(); x++) {
+					if ((img.getRGB(x, y) & 0xFFFFFF) != 0) {
+						left = Math.min(left, x);
+						right = Math.max(right, x);
+					}
+				}
+			}
+			assertEquals(800 - w / 2, left, 1.5, "c = " + c + ": 첫 키 상자의 왼쪽 끝");
+			assertTrue(right <= 800 + w / 2 + 1.5 && right >= 800 + w / 2 - 0.5 * c,
+					"c = " + c + ": 마지막 설명의 끝 " + right + ", 너비의 끝 " + (800 + w / 2));
+		}
+	}
+
+	@Test
 	void specimenSheetsRenderHeadless() {
 		BufferedImage type = ThemeSpecimen.typeScale();
 		BufferedImage tokens = ThemeSpecimen.tokens();

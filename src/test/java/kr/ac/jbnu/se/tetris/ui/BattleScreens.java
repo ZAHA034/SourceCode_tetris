@@ -36,8 +36,8 @@ import kr.ac.jbnu.se.tetris.settings.UserSettings;
  * <li>이긴 판(초급, 더 느린 승리가 기록에 있음): 이긴 보드의 금빛과 WIN(win-500ms), 새 기록 결과 카드(result-newbest).</li>
  * <li>카운트다운 3·2·1 과 GO!(countdown-3-150ms, countdown-2-500ms, countdown-1-850ms, go-100ms), 멈춘 대전(pause-versus),
  * 일시정지를 막 풀었을 때(resume-80ms), 기권 확인(esc-toast).</li>
- * <li>AI 모델 알림: 판 도중 기준 AI 로 바뀜(fallback-notice), 처음부터 기준 AI(fallback-load). AI 속도 80%(speed), 기권한 판
- * (forfeit).</li>
+ * <li>AI 모델 알림: 판 도중 기준 AI 로 바뀜(fallback-notice), 처음부터 기준 AI(fallback-load)와 그 판의 결과 카드("기록 안 함",
+ * result-unrecorded). AI 속도 80%(speed), 기권한 판(forfeit: 게임은 기권하면 결과 카드 없이 메뉴로 가므로 화면 확인용).</li>
  * <li>설정: 색약 색상 + 블록 무늬(colorblind-clear), 효과 끔(effects-off-clear), 번쩍임 줄이기의 K.O.(calm-ko-760ms) — 앞의
  * 2줄 지우기와 같은 판·같은 순간.</li>
  * <li>혼자 연습: 판 도중(solo), 멈춤(solo-pause), 새 기록 결과(solo-result).</li>
@@ -380,6 +380,10 @@ final class BattleScreens {
 					SaveData.inMemory(), null);
 			load.runTo(15_000);
 			load.shoot(out, "fallback-load");
+			load.hand = () -> null; // 손을 놓아 진다: 기준 AI 가 둔 판은 전적에 남지 않으므로 결과 카드에 "기록 안 함"
+			load.runToEnd(20 * 60_000);
+			load.afterOver(2600);
+			load.shoot(out, "result-unrecorded");
 		}
 	}
 

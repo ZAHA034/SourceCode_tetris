@@ -7,7 +7,8 @@
 세대 0 은 단계 A 체크포인트에서 임베딩만 12 행으로 늘린 모델이다(학습 전, 내보내기만 한다). 세대 g 의 대전은 세대 g-1
 모델이 두고, 그 기록으로 학습해 세대 g 모델을 만든다. 설정은 기본값(tetris_ai.personas.DEFAULTS) ← --config 파일 ←
 명령행 인자 순서로 덮어쓴다. 결과는 runs/<run>/ 에 남는다 (git 제외).
-p05 설정(runs/p05-design/configs)은 원형 복제(replicas)·중립 AI(n_neutral)·보상 중심 빼기(center_style)를 켠다.
+p05 설정(runs/p05-design/configs, 저장소에는 같은 바이트의 사본 python/configs/p05a·p05b·p05f.json)은 원형 복제(replicas)·
+중립 AI(n_neutral)·보상 중심 빼기(center_style)를 켠다.
 기본값이면 p01~p04 와 같은 학습이다.
 
     config.json, personas.json        실행 설정(원형 가중치 포함)과 AI 표

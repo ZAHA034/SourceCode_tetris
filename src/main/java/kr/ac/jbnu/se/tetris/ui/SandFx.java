@@ -37,6 +37,13 @@ import kr.ac.jbnu.se.tetris.sand.SandRules;
  * V5 와 같은 식). 효과 세기와 "화면 흔들림" 을 따른다.</li>
  * <li><b>게임 끝</b> (판이 끝난 순간부터 실제 시간): 0.12초 멈춤 → 0.6초 동안 아래에서 위로 회색 → 0.72초에 옅은 흰
  * 번쩍임과 테두리 물결(번쩍임 줄이기면 없음) → 1초에 결과 카드, 1.15초부터 키를 받는다(대전 화면의 K.O. 와 같은 시간).</li>
+ * <li><b>얇은 띠</b> (sand-0.3): 양쪽 벽을 이었지만 알갱이가 지우기 문턱({@link SandRules#MIN_CLEAR_GRAINS})보다 적어 남은
+ * 덩어리를 옅게 밝히고(흰색 섞기 {@value #THIN_MIX}), 그 위로 빛 물결이 왼쪽 벽에서 오른쪽 벽 쪽으로 천천히 흐른다(물결
+ * 사이 {@value #THIN_WAVE_GRAINS}알갱이를 {@value #THIN_WAVE_MS}ms 에, 섞기 +{@value #THIN_WAVE} 까지). 판 테두리 바로
+ * 바깥, 띠가 벽에 닿은 자리에는 띠 색의 작은 삼각형이 판 쪽을 가리킨다. 띠가 나타나고 {@value #THIN_DELAY_MS}ms 뒤부터
+ * {@value #THIN_IN_MS}ms 에 걸쳐 들어온다(모래가 흐르며 잠깐 이어졌다 끊기는 띠는 보이지 않는다). 효과를 끄거나 번쩍임
+ * 줄이기면 물결 없이 고르게 밝힌다(섞기 {@value #THIN_STEADY}). 왜 안 지워지는지 알려 주는 정보라 효과를 꺼도 보인다. 목표
+ * 카드의 "두툼하게" 도 함께 모래색이 된다({@link SandHud#goal}).</li>
  * </ul>
  * 효과 세기 m(끔 0 · 약하게 0.5 · 보통 1 · 강하게 1.5)은 조각 수, 튕김 크기, 반짝임·꼬리·번쩍임의 진하기, 빛의 맥박에 곱한다.
  * 그릴 때 객체를 거의 만들지 않는다(색은 {@link Fx#alpha}·{@link Fx#lighter} 의 표, 점수 글자는 미리 그린 조각 그림).
@@ -65,6 +72,17 @@ final class SandFx {
 	static final int OVER_FLASH_AT = 720;
 	static final int OVER_CARD_AT = 1000;
 	static final int OVER_KEYS_AT = 1150;
+
+	/** 얇은 띠 표시: 띠가 나타난 뒤 이만큼(판의 ms) 기다렸다가 {@link #THIN_IN_MS} 에 걸쳐 들어온다. */
+	static final int THIN_DELAY_MS = 150;
+	static final int THIN_IN_MS = 250;
+	/** 얇은 띠의 흰색 섞기: 바탕, 흐르는 물결의 더함(효과 세기를 곱한다), 물결이 없을 때(효과 끔, 번쩍임 줄이기)의 고른 값. */
+	static final double THIN_MIX = 0.28;
+	static final double THIN_WAVE = 0.24;
+	static final double THIN_STEADY = 0.38;
+	/** 물결 사이 (알갱이)와 물결이 그만큼 흐르는 시간 (판의 ms). */
+	static final int THIN_WAVE_GRAINS = 40;
+	static final int THIN_WAVE_MS = 1400;
 
 	/** 점수 글자 색 (모래 주황)과 테두리 (진한 갈색), SPEC V14. */
 	static final Color POP_FILL = new Color(0xF0A64B);
@@ -108,6 +126,28 @@ final class SandFx {
 	/** 사건 없이 반짝이는 알갱이(드묾)와 바탕 표의 섞기: 효과를 껐으면 {@link #STEADY_MIX}, 아니면 가라앉은 값. */
 	static double restMix(double m) {
 		return m <= 0 ? STEADY_MIX : PULSE_FLOOR;
+	}
+
+	// ------------------------------------------------------------------ 얇은 띠
+
+	/**
+	 * 얇은 띠 표시가 들어온 정도 0~1: 띠가 나타난 뒤 {@code age}(판의 ms)가 {@value #THIN_DELAY_MS} 를 넘으면
+	 * {@value #THIN_IN_MS}ms 에 걸쳐 1 로. 음수(띠 없음)는 0.
+	 */
+	static double thinIn(long age) {
+		return age < 0 ? 0 : Motion.clamp01((age - THIN_DELAY_MS) / (double) THIN_IN_MS);
+	}
+
+	/**
+	 * 열 {@code gx} 의 얇은 띠 흰색 섞기 (0~1, 들어온 정도를 곱하기 전): 바탕에 왼쪽 벽에서 오른쪽 벽으로 흐르는 물결을 더한다.
+	 * 효과를 끄거나 번쩍임 줄이기면 움직이지 않는 {@link #THIN_STEADY}.
+	 */
+	static double thinMix(int gx, long now, double m, boolean calm) {
+		if (m <= 0 || calm) {
+			return THIN_STEADY;
+		}
+		double phase = gx / (double) THIN_WAVE_GRAINS - now / (double) THIN_WAVE_MS;
+		return THIN_MIX + THIN_WAVE * Math.min(1, m) * (0.5 + 0.5 * Math.cos(2 * Math.PI * phase));
 	}
 
 	// ------------------------------------------------------------------ 조각

@@ -9,7 +9,7 @@ import kr.ac.jbnu.se.tetris.core.SplitMix64;
 /**
  * 알갱이 판과 모래 물리. 블록, 점수, 시간은 모르고 알갱이만 다룬다. 좌표는 {@code (행, 열)} 이고 <b>0 행이 맨 위</b>다.
  * <p>
- * <b>모래 스텝</b>({@link #step}, 규칙 {@code sand-0.2}): 아래 행부터 위로 훑는다(맨 아래 행은 움직일 곳이 없다). 행마다
+ * <b>모래 스텝</b>({@link #step}, sand-0.2 부터): 아래 행부터 위로 훑는다(맨 아래 행은 움직일 곳이 없다). 행마다
  * 훑는 방향을 번갈아({@code (스텝 번호 + 행) 이 짝수면 왼쪽부터}) 한쪽으로 쏠리지 않게 한다. 알갱이마다
  * <ol>
  * <li>바로 아래가 비면 한 칸 내려간다.</li>
@@ -21,8 +21,10 @@ import kr.ac.jbnu.se.tetris.core.SplitMix64;
  * 아래를 보지 않아 차 1, 45° 였다). 움직인 알갱이는 이미 훑은 아래 행에 놓이므로 한 스텝에 두 번 움직이지 않는다. 반짝이는
  * 알갱이는 움직이지 않고 장애물이 된다. 움직이는 블록의 칸도 장애물로 넘길 수 있다.
  * <p>
- * <b>지우기</b>({@link #markSpans}): 색마다 왼쪽 벽의 알갱이에서 8방향(대각선 포함)으로 같은 색을 따라가, 오른쪽 벽에
- * 닿은 덩어리 전체에 반짝임 표시를 한다. 표시한 알갱이는 {@link #remove} 로 지운다.
+ * <b>지우기</b>({@link #markSpans}, 규칙 {@code sand-0.3}): 색마다 왼쪽 벽의 알갱이에서 8방향(대각선 포함)으로 같은 색을
+ * 따라가, 오른쪽 벽에 닿은 덩어리 가운데 알갱이가 이 판의 지우기 문턱({@link #minClear()}) 이상인 것 전체에 반짝임 표시를 한다.
+ * 문턱보다 작은 덩어리("얇은 띠")는 남기고 자리만 적어 둔다({@link #thinCount()}, 화면 표시용). 표시한 알갱이는 {@link #remove}
+ * 로 지운다. 게임 판({@link #standard})의 문턱은 {@link SandRules#MIN_CLEAR_GRAINS}, 크기만 주고 만든 판은 0(모두 지운다)이다.
  * <p>
  * <b>블록과의 경계</b>: 블록은 칸 단위로 움직이고 알갱이가 하나라도 있는 칸에는 들어가지 못한다({@link #cellGrid} 가 그
  * 칸들을 막은 core 판). 고정된 블록은 {@link #place} 로 알갱이가 된다.
@@ -49,6 +51,11 @@ public final class SandField {
 	private int count;
 	private int flashing;
 	private long cellVersion;
+	/** 지우기 문턱: 양쪽 벽을 이은 덩어리라도 알갱이가 이보다 적으면 지우지 않는다(0 이면 모두 지운다). 복사본이 옮겨 받는다. */
+	private int minClear;
+	/** 마지막 {@link #markSpans} 가 찾은 얇은 띠(양쪽 벽을 이었지만 문턱보다 작은 덩어리)의 알갱이 자리와 그 수. */
+	private int[] thin = NONE;
+	private int thinCount;
 
 	// 조용한 행 건너뛰기. 알갱이가 바뀔 때마다 오르는 시계, 행마다 마지막으로 바뀐 때(rowChanged)와 마지막으로 훑었는데
 	// 아무것도 움직이지 못한 때(rowQuiet). 행 y 에서 움직일 수 있는지는 행 y, y + 1, y + 2 와 그 칸들의 장애물만으로
@@ -70,14 +77,30 @@ public final class SandField {
 	private final boolean[] stableC;
 
 	/**
+	 * 지우기 문턱이 0 인 판 (양쪽 벽을 이은 덩어리는 크기와 상관없이 지운다). 손으로 만든 작은 시험 판과 도구가 쓴다. 게임과 같은
+	 * 규칙의 판은 {@link #standard}.
+	 *
 	 * @param width  알갱이 열 수
 	 * @param height 알갱이 행 수
 	 * @param rng    양쪽 대각선이 모두 빌 때 쓰는 물리 난수. 이 판이 가진다
 	 */
 	public SandField(int width, int height, SplitMix64 rng) {
+		this(width, height, rng, 0);
+	}
+
+	/**
+	 * 지우기 문턱을 정해 만든다 (게임 판은 {@link #standard}, 시험은 0 이나 작은 값).
+	 *
+	 * @param minClear 지우는 덩어리의 최소 알갱이 수 (0 이상)
+	 */
+	SandField(int width, int height, SplitMix64 rng, int minClear) {
 		if (width < 2 || height < 2) {
 			throw new IllegalArgumentException("판이 너무 작다: " + width + " × " + height);
 		}
+		if (minClear < 0) {
+			throw new IllegalArgumentException("지우기 문턱이 음수: " + minClear);
+		}
+		this.minClear = minClear;
 		this.width = width;
 		this.height = height;
 		this.cellCols = (width + GRAIN - 1) / GRAIN;
@@ -98,12 +121,20 @@ public final class SandField {
 		this.stableC = new boolean[width];
 	}
 
-	/** 게임 판 (80 × 192 알갱이, 물리 난수는 게임 시드의 스트림 {@link SandRules#STREAM_PHYSICS}). */
+	/**
+	 * 게임 판 (80 × 192 알갱이, 지우기 문턱 {@link SandRules#MIN_CLEAR_GRAINS}, 물리 난수는 게임 시드의 스트림
+	 * {@link SandRules#STREAM_PHYSICS}).
+	 */
 	public static SandField standard(long seed) {
-		return new SandField(SandRules.WIDTH, SandRules.HEIGHT, SplitMix64.stream(seed, SandRules.STREAM_PHYSICS));
+		return standard(SplitMix64.stream(seed, SandRules.STREAM_PHYSICS));
 	}
 
-	/** 알갱이, 개수, 난수 상태까지 옮긴 독립된 복사본. 이어서 같은 스텝을 하면 원본과 같은 결과가 나온다. */
+	/** 게임 판과 크기·지우기 문턱이 같은 빈 판. 물리 난수만 따로 준다 (AI 가 고를 때 쓰는 판). */
+	public static SandField standard(SplitMix64 rng) {
+		return new SandField(SandRules.WIDTH, SandRules.HEIGHT, rng, SandRules.MIN_CLEAR_GRAINS);
+	}
+
+	/** 알갱이, 개수, 난수 상태, 지우기 문턱까지 옮긴 독립된 복사본. 이어서 같은 스텝을 하면 원본과 같은 결과가 나온다. */
 	public SandField copy() {
 		SandField c = new SandField(width, height, null); // 난수는 copyFrom 이 옮긴다
 		c.copyFrom(this);
@@ -111,8 +142,8 @@ public final class SandField {
 	}
 
 	/**
-	 * {@code o} 의 알갱이, 개수, 스텝 수, 난수 상태를 이 판에 옮긴다. 배열을 새로 만들지 않으므로 AI 가 후보마다 같은 판에서
-	 * 시작해 볼 때 판 하나를 되풀이해 쓸 수 있다.
+	 * {@code o} 의 알갱이, 개수, 스텝 수, 난수 상태, 지우기 문턱(과 마지막으로 찾은 얇은 띠)을 이 판에 옮긴다. 배열을 새로 만들지
+	 * 않으므로 AI 가 후보마다 같은 판에서 시작해 볼 때 판 하나를 되풀이해 쓸 수 있다.
 	 *
 	 * @throws IllegalArgumentException 크기가 다르면
 	 */
@@ -130,6 +161,12 @@ public final class SandField {
 		steps = o.steps;
 		count = o.count;
 		flashing = o.flashing;
+		minClear = o.minClear;
+		if (thin.length < o.thinCount) {
+			thin = new int[o.thin.length];
+		}
+		System.arraycopy(o.thin, 0, thin, 0, o.thinCount);
+		thinCount = o.thinCount;
 		cellVersion = Math.max(cellVersion, o.cellVersion) + 1; // 이 판의 칸 판을 캐시한 쪽이 반드시 다시 만들게
 		Arrays.fill(rowQuiet, -1); // 다음 스텝은 모든 행을 훑는다
 	}
@@ -200,6 +237,25 @@ public final class SandField {
 	/** 반짝이는(지워질) 알갱이 수. */
 	public int flashing() {
 		return flashing;
+	}
+
+	/** 지우기 문턱: 양쪽 벽을 이은 덩어리의 알갱이가 이보다 적으면 지우지 않는다 (0 이면 모두 지운다). */
+	public int minClear() {
+		return minClear;
+	}
+
+	/**
+	 * 마지막 {@link #markSpans} 가 찾은 얇은 띠(양쪽 벽을 이었지만 알갱이가 {@link #minClear()} 보다 적어 남긴 같은 색 덩어리)의
+	 * 알갱이 수, 없으면 0. 화면이 "이어졌지만 아직 얇다" 를 살짝 표시할 때 쓴다. 게임은 알갱이가 움직이거나 놓일 때마다 검사하므로
+	 * 게임 판에서는 언제나 지금 판의 값이다(반짝이는 덩어리가 사라져도 남은 알갱이의 연결은 그대로다).
+	 */
+	public int thinCount() {
+		return thinCount;
+	}
+
+	/** 얇은 띠의 알갱이 자리({@code 행 × 너비 + 열}, 덩어리 차례)를 {@code dst} 앞에서부터 {@link #thinCount()} 개 쓴다. */
+	public void copyThin(int[] dst) {
+		System.arraycopy(thin, 0, dst, 0, thinCount);
 	}
 
 	public int rowCount(int y) {
@@ -390,12 +446,14 @@ public final class SandField {
 	// ------------------------------------------------------------------ 지우기
 
 	/**
-	 * 왼쪽 벽과 오른쪽 벽을 잇는 같은 색 덩어리(8방향 연결)를 모두 찾아 반짝임 표시를 한다. 이미 반짝이는 알갱이는 연결에
-	 * 쓰지 않는다. 한 번에 찾은 덩어리는 모두 함께 표시하므로 찾는 순서와 결과가 무관하다.
+	 * 왼쪽 벽과 오른쪽 벽을 잇는 같은 색 덩어리(8방향 연결) 가운데 알갱이가 지우기 문턱({@link #minClear()}) 이상인 것을 모두
+	 * 찾아 반짝임 표시를 한다(sand-0.3). 문턱보다 작은 덩어리는 그대로 두고 얇은 띠로 적어 둔다({@link #thinCount()}). 이미
+	 * 반짝이는 알갱이는 연결에 쓰지 않는다. 한 번에 찾은 덩어리는 모두 함께 표시하므로 찾는 순서와 결과가 무관하다.
 	 *
 	 * @return 표시한 알갱이의 칸 번호({@code 행 × 너비 + 열}). 없으면 빈 배열
 	 */
 	public int[] markSpans() {
+		thinCount = 0;
 		int rightColors = 0;
 		for (int y = 0; y < height; y++) {
 			short v = g[y * width + width - 1];
@@ -450,8 +508,12 @@ public final class SandField {
 				}
 			}
 			if (reached) {
-				for (int k = start; k < tail; k++) {
-					marks[marked++] = queue[k];
+				if (tail - start >= minClear) {
+					for (int k = start; k < tail; k++) {
+						marks[marked++] = queue[k];
+					}
+				} else {
+					keepThin(start, tail); // 양쪽 벽을 이었지만 아직 얇다: 남기고 자리만 적는다
 				}
 			}
 		}
@@ -461,6 +523,16 @@ public final class SandField {
 		}
 		flashing += marked;
 		return marked == 0 ? NONE : Arrays.copyOf(marks, marked);
+	}
+
+	/** 검사 줄의 {@code queue[from, to)} (덩어리 하나)를 얇은 띠로 적어 둔다. */
+	private void keepThin(int from, int to) {
+		int n = to - from;
+		if (thinCount + n > thin.length) {
+			thin = Arrays.copyOf(thin, Math.max(thinCount + n, Math.max(256, 2 * thin.length)));
+		}
+		System.arraycopy(queue, from, thin, thinCount, n);
+		thinCount += n;
 	}
 
 	/** 칸 번호의 알갱이를 지운다 (반짝임이 끝난 덩어리). */

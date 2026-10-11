@@ -18,6 +18,9 @@ import java.util.regex.Pattern;
  * 멈춘다). 이름·날짜 같은 개인 정보는 담지 않는다.
  * <p>
  * "새 기록" 표시는 판을 더하기 전의 값과 비교한다({@link Solo#newBestLinesSince} 등). 첫 판은 새 기록으로 치지 않는다.
+ * <p>
+ * 모래 모드 기록은 지금 모래 규칙 세대({@link #SAND_RULES})의 것만 담는다. 저장 파일이 다른 세대의 모래 기록을 담고 있으면 읽을 때
+ * 버리고 새로 시작한다({@code SaveFormat}). 다른 모드의 기록은 그대로다.
  *
  * @param versus 난이도 id({@code AiCatalog.Difficulty#id}) → 전적. 한 판도 하지 않은 난이도는 없다
  * @param solo   혼자 연습 설정 이름({@link #soloSetup}) → 기록. 한 판도 하지 않은 설정은 없다
@@ -29,6 +32,14 @@ public record PlayRecords(SortedMap<Integer, Versus> versus, SortedMap<String, S
 	public static final int MAX_LEVEL = 99;
 	/** 혼자 연습 설정을 몇 개까지 따로 세는가 (메뉴의 속도 6 × 방해 줄 3 = 18 이면 충분하다). */
 	public static final int MAX_SOLO_SETUPS = 64;
+
+	/**
+	 * 모래 기록의 규칙 세대: 모래 규칙 {@code sand-0.N} 의 N ({@code sand.SandRules.VERSION}, 지금 sand-0.3). 저장 파일에
+	 * {@code record.sand.rules} 로 함께 남기고, 세대가 다른 모래 기록(이 값을 적기 전의 sand-0.1·0.2 기록 포함)은 읽을 때 버린다.
+	 * 규칙이 바뀌면 같은 점수라도 뜻이 달라서다: sand-0.2 에서는 아무것도 하지 않아도 지지 않아 최고 점수가 끝없이 오를 수 있었다.
+	 * 모래 규칙의 지우기·점수·패배가 바뀔 때 올린다.
+	 */
+	public static final int SAND_RULES = 3;
 
 	/** 혼자 연습 설정 이름: 영어·숫자로 시작하고 영어·숫자·{@code _ -} 로 32자까지 (점은 저장 파일의 구분자라 쓰지 않는다). */
 	private static final Pattern SETUP = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,31}");
@@ -132,7 +143,7 @@ public record PlayRecords(SortedMap<Integer, Versus> versus, SortedMap<String, S
 	}
 
 	/**
-	 * 모래 모드.
+	 * 모래 모드 (지금 규칙 세대 {@link #SAND_RULES} 의 판만).
 	 *
 	 * @param bestScore      한 판의 최고 점수
 	 * @param bestMultiplier 가장 높이 오른 콤보 배율 ({@code SandGame#maxMultiplier()}, ×1 ~ ×10)

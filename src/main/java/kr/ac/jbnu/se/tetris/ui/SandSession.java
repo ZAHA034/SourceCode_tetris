@@ -27,8 +27,8 @@ import kr.ac.jbnu.se.tetris.settings.UserSettings;
 
 /**
  * 모래 모드 한 판을 실제 시간으로 진행한다 (sand 패키지 설명, docs/GAME.md). {@link GameSession} 과 같은 방식이다: 게임 진행
- * 스레드 하나가 흐른 시간만큼 {@link SandGame#advance} 를 1ms 씩 돌리고, 판을 바꾸는 동안(한 틱에 몇 마이크로초)만
- * {@link #lock} 을 잡는다. 화면은 잠금 안에서 복사본({@link #snapshot})과 효과 사건만 읽고 잠금 밖에서 그린다. 사람의 키는
+ * 스레드 하나가 흐른 시간만큼 {@link SandGame#advance} 를 1ms 씩 돌리고(판이 끝나면 끝 처리를 한 번 하고 스레드도 끝난다),
+ * 판을 바꾸는 동안(한 틱에 몇 마이크로초)만 {@link #lock} 을 잡는다. 화면은 잠금 안에서 복사본({@link #snapshot})과 효과 사건만 읽고 잠금 밖에서 그린다. 사람의 키는
  * {@link HumanInput} 이 틱마다 조작 하나로 바꾼다(키 묶음과 DAS/ARR 은 판을 시작할 때의 사용자 설정 {@link #user}, 고전과
  * 같다). 화면 확인 도구와 시험은 손을 모래 AI 로 바꿀 수 있다({@link #drive}).
  * <p>
@@ -39,17 +39,18 @@ import kr.ac.jbnu.se.tetris.settings.UserSettings;
  * <p>
  * <b>소리</b> (audio 패키지 설명의 표). 틱마다 잠금 안에서 앞뒤를 비교해 고르고 잠금 밖에서 낸다: 사람 블록의 이동·회전·홀드
  * (실패하면 DENY)·닿음({@link PieceSounds}), 블록이 모래로 부서짐(하드드롭이면 떨어진 거리의 단계로 하드드롭 소리를 겹친다),
- * 덩어리 지우기(배율 2 이상이면 연쇄), 단계 오름. 판이 끝나면 한 번 {@code SoundCues.result(OVER, 새 기록인가)}. 카운트다운,
- * 일시정지, 위험 심장 소리, 메뉴 소리는 화면({@link SandPanel})이 낸다. 소리는 {@link Speaker} 로 내므로 시험은 들은 소리를
- * 적어 둘 수 있다.
+ * 덩어리 지우기(배율 2 이상이면 연쇄), 단계 오름. 판이 끝나면 한 번 {@code SoundCues.result(OVER, 새 기록인가)}. 판을 떠난
+ * 뒤({@link #stop()}, {@link #quit()})에는 이 판이 소리를 내지 않는다. 카운트다운, 일시정지, 위험 심장 소리, 메뉴 소리는
+ * 화면({@link SandPanel})이 낸다. 소리는 {@link Speaker} 로 내므로 시험은 들은 소리를 적어 둘 수 있다.
  * <p>
  * <b>효과 사건</b> (runs/quality/SPEC.md V14). 블록이 부서진 일({@link LockFx}: 하드드롭 꼬리, 판 튕김)과 덩어리를 지운 일
- * ({@link ClearFx}: 한 번의 반짝임, 사라질 때의 조각, 점수 띄우기)을 최근 {@value #FX_KEEP} 개씩 적어 둔다. 판의 규칙과
- * 난수는 건드리지 않는다(읽기만 한다).
+ * ({@link ClearFx}: 한 번의 반짝임, 사라질 때의 조각, 점수 띄우기)을 최근 {@value #FX_KEEP} 개씩 적어 둔다. 얇은 띠(양쪽 벽을
+ * 이었지만 지우기 문턱보다 작은 덩어리, sand-0.3)가 판에 나타난 시각도 적어 둔다({@link #thinSince()}: 화면이 표시를 천천히
+ * 들인다). 판의 규칙과 난수는 건드리지 않는다(읽기만 한다).
  * <p>
  * <b>기록.</b> 끝난 판과, 카운트다운이 끝난 뒤 그만둔 판을 한 번만 플레이 기록에 더한다({@code PlayRecords.withSand}, 혼자
- * 연습과 같은 규칙). 오류로 멈춘 판은 남기지 않는다. 저장은 판의 잠금 밖에서 한다. 모래 판은 학습 자료({@code runs/human})
- * 에는 어디에도 남기지 않는다.
+ * 연습과 같은 규칙). 오류로 멈춘 판은 남기지 않는다. 저장은 판의 잠금 밖에서 한다. 새 기록인지는 이 판을 더하기 바로 전의 저장
+ * 파일과 비교한다(다른 창이 그사이 남긴 점수도 넣어서). 모래 판은 학습 자료({@code runs/human})에는 어디에도 남기지 않는다.
  */
 final class SandSession {
 
@@ -63,6 +64,8 @@ final class SandSession {
 	static final int FX_KEEP = GameSession.FX_KEEP;
 	/** {@link #overAtNanos()}·{@link #pausedAtNanos()}·{@link #resumedAtNanos()}: 그런 일이 아직 없음. */
 	static final long NOT_OVER = GameSession.NOT_OVER;
+	/** {@link #thinSince()}: 지금 판에 얇은 띠가 없음. */
+	static final long NO_THIN = -1;
 	/** 지운 알갱이 이만큼마다 사라질 때의 조각 하나 (효과 세기 보통, SPEC V14). */
 	static final int GRAINS_PER_PIECE = 16;
 	/** 한 번의 지우기에서 나오는 조각의 상한 (SPEC V14). */
@@ -203,15 +206,18 @@ final class SandSession {
 	private final Consumer<SandSession> onOver;
 	private final AtomicBoolean recorded = new AtomicBoolean();
 	private final AtomicBoolean finished = new AtomicBoolean();
-	/** 판을 시작할 때의 최고 점수 (새 기록을 세웠을 때 끝 카드의 "이전 최고"). */
+	/** 판을 시작할 때의 최고 점수 (기록에 더하기 전 끝 카드의 "이전 최고", {@link #previousBest()}). */
 	private final long startBest;
 	private final PieceSounds pieceSounds = new PieceSounds();
 	private volatile Speaker speaker = Speaker.ENGINE;
 	private volatile Hand hand;
+	/** 판을 떠났다({@link #stop()}): 이 판은 더 소리를 내지 않는다(고정·연쇄, 게임 끝). {@link GameSession} 과 같다. */
+	private volatile boolean quiet;
 
 	private volatile boolean ended; // 판이 끝났다 (정착한 모래가 넘침)
 	private volatile String failure; // 오류로 멈춘 이유, 아니면 null
 	private volatile boolean newBest; // 기록에 더하며 최고 점수를 새로 세웠다
+	private volatile PlayRecords recordsBefore; // 이 판을 더하기 바로 전의 기록 (다시 읽은 파일), 더하지 않았으면 null
 	private volatile PlayRecords recordsAfter; // 이 판을 더한 기록, 더하지 않았으면 null
 
 	// 효과 사건: lock 을 잡고 쓰고 읽는다. 바뀔 때마다 새 목록으로 바꾸므로 읽는 쪽은 복사하지 않아도 된다.
@@ -224,6 +230,8 @@ final class SandSession {
 	private int seenClears;
 	private boolean softDropping;
 	private long overAtNanos = NOT_OVER;
+	/** 얇은 띠가 지금 판에 처음 나타난 판 시각 (ms), 없으면 {@link #NO_THIN}. */
+	private long thinSince = NO_THIN;
 
 	// 시계: lock 을 잡고 쓰고 읽는다 (paused, started, running 은 잠금 없이도 읽는다)
 	private volatile boolean started;
@@ -236,7 +244,7 @@ final class SandSession {
 	private boolean resuming;
 	private long resumedNanos = NOT_OVER;
 
-	private Thread thread;
+	private volatile Thread thread;
 
 	/**
 	 * @param seed       게임 시드 ("같은 판 다시" 는 지난 판의 {@link #seed()})
@@ -267,6 +275,7 @@ final class SandSession {
 				captureClear();
 			}
 			seenClears = game.clears();
+			noteThin();
 			if (game.over()) {
 				ended = true;
 				overAtNanos = clock.getAsLong();
@@ -305,11 +314,13 @@ final class SandSession {
 	}
 
 	/**
-	 * 진행을 멈추고 진행 스레드가 끝나기를 기다린다. 기록은 남기지 않는다({@link #quit()}). 여러 번 불러도 된다. 스레드를
-	 * 끼어들기(interrupt)로 깨우지 않는다: 판이 끝난 직후 진행 스레드가 기록을 저장하는 중이면 파일 채널이 끼어들기로 닫혀 기록을
-	 * 잃기 때문이다. 루프는 틱마다 {@code running} 을 보고 1ms 씩만 자므로 곧 끝난다.
+	 * 진행을 멈추고 진행 스레드가 끝나기를 기다린다. 기록은 남기지 않는다({@link #quit()}). 이 판은 그 뒤로 소리를 내지 않는다:
+	 * 진행 스레드가 멈추기 전 마지막 틱이나 막 끝난 판의 끝 처리(게임 끝 소리)도 소리 없이 지나간다(기록은 그대로 남긴다). 여러
+	 * 번 불러도 된다. 스레드를 끼어들기(interrupt)로 깨우지 않는다: 판이 끝난 직후 진행 스레드가 기록을 저장하는 중이면 파일
+	 * 채널이 끼어들기로 닫혀 기록을 잃기 때문이다. 루프는 틱마다 {@code running} 을 보고 1ms 씩만 자므로 곧 끝난다.
 	 */
 	void stop() {
+		quiet = true;
 		running = false;
 		if (thread != null && thread != Thread.currentThread()) {
 			try {
@@ -331,6 +342,10 @@ final class SandSession {
 		}
 	}
 
+	/**
+	 * 진행 스레드. 판이 끝나면 끝 처리({@link #finish()}: 기록, 게임 끝 소리, 알림)를 한 번 하고 끝난다: 결과 카드를 띄워 둔 동안
+	 * 1ms 마다 깨어나지 않는다. 떠나거나({@link #stop()}) 오류로 멈춰도 끝난다. 멈춘 동안은 1ms 씩 자며 기다린다.
+	 */
 	private void loop() {
 		Hand h = hand != null ? hand : humanHand();
 		try {
@@ -344,6 +359,7 @@ final class SandSession {
 				}
 				if (ended) {
 					finish();
+					break;
 				}
 				Thread.sleep(1);
 			}
@@ -352,6 +368,12 @@ final class SandSession {
 		} catch (RuntimeException | Error e) {
 			fail(e);
 		}
+	}
+
+	/** 진행 스레드가 끝났는가(시작하지 않았으면 참). 판이 끝나면 떠나지 않아도 끝난다. 시험용. */
+	boolean threadDone() {
+		Thread t = thread;
+		return t == null || !t.isAlive();
 	}
 
 	private Hand humanHand() {
@@ -370,7 +392,7 @@ final class SandSession {
 
 	/**
 	 * 1ms 진행한다. 진행 스레드가 부르고, 화면 확인 도구와 시험은 스레드 없이 직접 부른다. 판을 바꾸는 동안만 잠그고, 소리는
-	 * 잠금 밖에서 낸다.
+	 * 잠금 밖에서 낸다(떠난 판은 내지 않는다).
 	 *
 	 * @param input    이번 틱의 조작, 없으면 null
 	 * @param softDrop 소프트드롭 키를 누르고 있는가
@@ -383,7 +405,7 @@ final class SandSession {
 		synchronized (lock) {
 			cues = step(input, softDrop);
 		}
-		if (cues != null) {
+		if (cues != null && !quiet) {
 			speaker.play(cues);
 		}
 	}
@@ -418,11 +440,24 @@ final class SandSession {
 		if (!game.over() && game.level() > level) {
 			out = add(out, List.of(Cue.of(Sfx.LEVEL_UP)));
 		}
+		noteThin();
 		if (game.over()) {
 			ended = true;
 			overAtNanos = clock.getAsLong();
 		}
 		return out;
+	}
+
+	/**
+	 * 얇은 띠가 처음 나타난 판 시각을 적는다(lock 안). 띠가 남아 있는 동안은 그대로 두고, 모두 사라지면(지워졌거나 끊겼거나) 없음으로
+	 * 되돌린다. 판의 틱으로만 정하므로 같은 판이면 언제나 같은 값이다.
+	 */
+	private void noteThin() {
+		if (game.thinGrains() == 0) {
+			thinSince = NO_THIN;
+		} else if (thinSince == NO_THIN) {
+			thinSince = game.time();
+		}
 	}
 
 	private static List<Cue> add(List<Cue> out, List<Cue> more) {
@@ -524,17 +559,23 @@ final class SandSession {
 		}
 	}
 
-	/** 판이 끝났을 때 한 번: 기록에 더하고, 게임 끝 소리(새 기록이면 그 소리도)를 내고, 끝났다고 알린다. */
+	/** 판이 끝났을 때 한 번: 기록에 더하고, 게임 끝 소리(새 기록이면 그 소리도, 떠난 판은 없음)를 내고, 끝났다고 알린다. */
 	private void finish() {
 		if (!finished.compareAndSet(false, true)) {
 			return;
 		}
 		record();
-		speaker.play(SoundCues.result(TimedMatch.Result.OVER, newBest));
+		if (!quiet) {
+			speaker.play(SoundCues.result(TimedMatch.Result.OVER, newBest));
+		}
 		notifyOver();
 	}
 
-	/** 카운트다운이 끝난 뒤의 판(시계가 0 보다 큼)을 한 번만 기록에 더한다. 판의 잠금 밖에서 저장한다. */
+	/**
+	 * 카운트다운이 끝난 뒤의 판(시계가 0 보다 큼)을 한 번만 기록에 더한다. 판의 잠금 밖에서 저장한다. 새 기록인지는 이 판을 더하기
+	 * 바로 전의 기록과 비교한다: 다른 창이 그사이 파일에 남긴 점수도 그 안에 있다({@link SaveData#updateRecords} 가 다시 읽는다,
+	 * {@code GameSession.recordPlay} 와 같다).
+	 */
 	private void record() {
 		long score;
 		int multiplier;
@@ -548,10 +589,16 @@ final class SandSession {
 			return;
 		}
 		try {
-			PlayRecords before = save.records();
-			PlayRecords after = save.updateRecords(r -> r.withSand(score, multiplier));
+			PlayRecords[] before = new PlayRecords[1]; // 이 판을 더한 바로 그 기록 (다시 읽은 파일 위)
+			PlayRecords after = save.updateRecords(r -> {
+				if (before[0] == null) { // 저장소가 읽기에 실패해 같은 고치기를 나중에 다시 하더라도 처음 값이 기준이다
+					before[0] = r;
+				}
+				return r.withSand(score, multiplier);
+			});
+			recordsBefore = before[0];
 			recordsAfter = after;
-			newBest = after.sand().newBestScoreSince(before.sand());
+			newBest = after.sand().newBestScoreSince(before[0].sand());
 		} catch (RuntimeException e) { // 저장에 실패해도 게임은 계속한다 (SaveData 는 보통 예외를 던지지 않는다)
 			System.err.println("모래 모드 기록을 남기지 못함: " + e);
 		}
@@ -559,7 +606,8 @@ final class SandSession {
 
 	/**
 	 * 이 판을 기록에 더하며 최고 점수를 새로 세웠는가 (첫 판은 새 기록이 아니다, {@link PlayRecords.Sand#newBestScoreSince}).
-	 * 기록에 더한 뒤에만 참일 수 있다. 판 도중의 "새 기록!" 표시는 {@code SandView.newBest()} 가 같은 규칙으로 판다.
+	 * 기록에 더한 뒤에만 참일 수 있고, 더하기 바로 전의 저장 파일과 비교한다({@link #record()}). 판 도중의 "새 기록" 표시는
+	 * {@code SandView.newBest()} 가 판을 시작할 때의 최고 점수로 같은 규칙을 써서 판다.
 	 */
 	boolean newBest() {
 		return newBest;
@@ -569,6 +617,24 @@ final class SandSession {
 	PlayRecords records() {
 		PlayRecords r = recordsAfter;
 		return r != null ? r : save.records();
+	}
+
+	/**
+	 * 이 판을 더하기 바로 전의 최고 점수 (새 기록을 세웠을 때 끝 카드의 "이전 최고"). 기록에 더했으면 그때 다시 읽은 저장 파일의
+	 * 값({@link #newBest()} 가 비교한 값, 다른 창이 그사이 남긴 점수도 들어 있다), 아직이면 판을 시작할 때의 값.
+	 */
+	long previousBest() {
+		PlayRecords b = recordsBefore;
+		return b != null ? b.sand().bestScore() : startBest;
+	}
+
+	/**
+	 * 끝 카드의 "최고": 기록에 더했으면 더한 뒤의 최고 점수(다른 창이 그사이 남긴 점수도 들어 있다), 아직이면 {@code beforeRecord}
+	 * (판의 최고 점수: 시작할 때의 최고와 이 판의 점수 중 큰 것).
+	 */
+	long bestScore(long beforeRecord) {
+		PlayRecords r = recordsAfter;
+		return r != null ? r.sand().bestScore() : beforeRecord;
 	}
 
 	private void notifyOver() {
@@ -745,6 +811,16 @@ final class SandSession {
 		}
 	}
 
+	/**
+	 * 얇은 띠(양쪽 벽을 이었지만 지우기 문턱보다 작은 덩어리)가 지금 판에 처음 나타난 판 시각 (ms), 없으면 {@link #NO_THIN}. 띠가
+	 * 남아 있는 동안은 바뀌지 않는다. 화면이 얇은 띠 표시를 들이는 데 쓴다({@link SandFx#thinIn}).
+	 */
+	long thinSince() {
+		synchronized (lock) {
+			return thinSince;
+		}
+	}
+
 	/** 마지막 틱에 소프트드롭 키를 누르고 있었는가 (떨어지는 블록의 꼬리). */
 	boolean softDropping() {
 		synchronized (lock) {
@@ -780,11 +856,6 @@ final class SandSession {
 	/** 이 판이 기록에 더해졌는가. */
 	boolean recorded() {
 		return recorded.get();
-	}
-
-	/** 판을 시작할 때의 최고 점수 (저장된 기록). */
-	long startBest() {
-		return startBest;
 	}
 
 	/** 판 자체 (화면 확인 도구의 자동 손, 시험). 진행 스레드가 돌 때는 {@link #lock} 을 잡고 읽는다. */

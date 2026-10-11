@@ -2,30 +2,45 @@ package kr.ac.jbnu.se.tetris.ui;
 
 import java.awt.Color;
 import java.awt.Composite;
+import java.awt.Font;
+import java.awt.FontMetrics;
 import java.awt.GradientPaint;
 import java.awt.Graphics2D;
+import java.awt.event.KeyEvent;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 import kr.ac.jbnu.se.tetris.core.GameModel;
 import kr.ac.jbnu.se.tetris.core.TimedMatch;
 import kr.ac.jbnu.se.tetris.settings.KeyAction;
 import kr.ac.jbnu.se.tetris.settings.KeyBindings;
+import kr.ac.jbnu.se.tetris.settings.KeyNames;
+import kr.ac.jbnu.se.tetris.settings.PlayRecords;
 
 /**
- * 결과 카드 (runs/quality/SPEC.md V9, V10). 진 판은 K.O. 뒤 1초에 뜨고(키는 1.15초부터 받는다), 기권한 판은 바로 뜬다.
+ * 결과 카드 (runs/quality/SPEC.md V9, V10). 진 판은 K.O. 뒤 1초에 뜨고(키는 1.15초부터 받는다). 오류로 멈춘 판은 결과 카드 대신
+ * 오류 카드다. 기권한 판의 카드({@link #cardAt} 0, 이유 "기권")는 판을 직접 그리는 화면 확인 도구와 시험에서만 보인다: 게임은
+ * 기권하면 결과 카드 없이 바로 메뉴로 간다(창이 판을 멈추고 메뉴로 바꾼다).
  * <ul>
- * <li>제목(승리!/패배/무승부/게임 끝)이 1.25배에서 240ms 에 1배로. 새 기록이면 금색 "새 기록" 꼬리표.</li>
- * <li>끝난 이유 · 시간 · 시드, 그 아래 큰 숫자 한 줄: 사람 대 AI 는 "나 47 : 49 AI" (공격), 혼자 연습은 지운 줄.</li>
- * <li>표: 사람 대 AI 는 두 사람의 값 뒤에 가운데에서 바깥으로 자라는 비교 막대(더 나은 쪽이 진하게), 혼자 연습은 한 줄씩.
- * 줄마다 120 + 40k ms 에 0.5c 아래에서 올라오며 나타나고 숫자는 400ms 동안 세어 올라간다.</li>
+ * <li>제목(승리!/패배/무승부/게임 끝)이 1.25배에서 240ms 에 1배로. 새 기록이면 금색 "새 기록" 꼬리표, 그 아래 줄에 무슨 기록인지
+ * (사람 대 AI 는 "최단 승리 0:41" 또는 "3연승", 혼자 연습은 "최장 시간 0:41" 또는 "26줄", {@link #recordDetail}).</li>
+ * <li>끝난 이유 · 시간 · 시드 (기준 AI 가 둔 사람 대 AI 판은 전적에 남지 않으므로 "기록 안 함"), 그 아래 큰 숫자 한 줄: 사람 대
+ * AI 는 "나 47 : 49 AI" (공격), 혼자 연습은 지운 줄.</li>
+ * <li>표: 사람 대 AI 는 두 사람의 값과, 숫자 아래 가운데에서 바깥으로 자라는 얇은 비교 막대(더 나은 쪽이 진하게). 더 나은 쪽의
+ * 숫자는 그 사람의 색이다. 막대가 숫자 뒤에 있지 않아 숫자는 언제나 카드 바탕 위에 있다(대비 5.5:1 이상). 적을수록 나은 줄(받은
+ * 줄)은 막대 없이 숫자 색만 쓴다. 혼자 연습은 한 줄씩. 줄마다 120 + 40k ms 에 0.5c 아래에서 올라오며 나타나고 숫자는 400ms 동안
+ * 세어 올라간다.</li>
  * <li>예측 승률 흐름 (사람 대 AI).</li>
- * <li>고르기: 다시 하기(새 시드) · 같은 판 다시(같은 시드) · 메뉴로. 사용자의 이동 키(←→)로 고르고 다시 하기 키(Enter·R)로
- * 정한다. 메뉴 키(Esc)는 언제나 메뉴로. 마우스로 눌러도 된다.</li>
+ * <li>고르기: 다시 하기(새 시드) · 같은 판 다시(같은 시드) · 메뉴로. 사용자의 이동 키(←→)로 고르고 확인 키(Enter)로 정한다.
+ * 다시 하기의 다른 키(R)는 언제나 다시 하기, 메뉴 키(Esc)는 언제나 메뉴로({@link #confirmKey}). 마우스로 눌러도 된다. 아래 키 안내도
+ * 지금 키 묶음을 따른다({@link #keyHints}).</li>
  * </ul>
- * 카드는 260ms 동안 나타나며 0.94배에서 1배로 커진다. 효과를 끄면 크기는 그대로 두고 옅어지기만 한다.
+ * 카드는 260ms 동안 나타나며 0.94배에서 1배로 커진다. 효과를 끄면 크기는 그대로 두고 옅어지기만 한다. 카드 너비는 사람 대 AI 18c,
+ * 혼자 연습 13.5c 이고, 키 안내가 들어가지 않으면 그만큼 넓힌다.
  */
 final class BattleResult {
 
@@ -61,6 +76,44 @@ final class BattleResult {
 		return s.forfeited() || s.failure() != null ? 0 : KEYS_MS;
 	}
 
+	/**
+	 * 결과 카드에서 고른 단추를 정하는 키("확인"): 다시 하기에 묶인 Enter, Enter 가 다시 하기의 키가 아니면 다시 하기의 첫 키.
+	 * 다시 하기의 나머지 키(기본 R)는 고른 단추와 상관없이 "다시 하기"다. 모래 화면의 결과 카드도 같은 규칙을 쓴다.
+	 */
+	static int confirmKey(KeyBindings keys) {
+		List<Integer> retry = keys.keys(KeyAction.RETRY);
+		return retry.contains(KeyEvent.VK_ENTER) ? KeyEvent.VK_ENTER : retry.get(0);
+	}
+
+	/**
+	 * 결과 카드 아래의 키 안내 {키, 설명}: "← → 고르기 · Enter 확인 · R 다시 하기 · Esc 메뉴로" (지금 키 묶음의 키 이름). 다시
+	 * 하기에 확인 키 말고 다른 키가 없으면 "다시 하기" 칸은 없다. 모래 화면의 결과 카드도 같은 안내를 쓴다.
+	 */
+	static String[][] keyHints(KeyBindings keys) {
+		int confirm = confirmKey(keys);
+		List<String[]> out = new ArrayList<>();
+		out.add(new String[] { keys.describe(KeyAction.MOVE_LEFT, 1) + " " + keys.describe(KeyAction.MOVE_RIGHT, 1), "고르기" });
+		out.add(new String[] { KeyNames.label(confirm), "확인" });
+		for (int code : keys.keys(KeyAction.RETRY)) {
+			if (code != confirm) {
+				out.add(new String[] { KeyNames.label(code), "다시 하기" });
+				break;
+			}
+		}
+		out.add(new String[] { keys.describe(KeyAction.MENU, 1), "메뉴로" });
+		return out.toArray(new String[0][]);
+	}
+
+	/** {@link Theme#keys} 가 그릴 키 안내 한 줄의 너비 (같은 글꼴, 같은 간격). */
+	static double keysWidth(Graphics2D g, String[][] keys, int c) {
+		FontMetrics fm = g.getFontMetrics(Theme.font(Math.max(13, 0.48 * c), true));
+		double total = -0.9 * c;
+		for (String[] k : keys) {
+			total += fm.stringWidth(k[0]) + 0.6 * c + 0.25 * c + fm.stringWidth(k[1]) + 0.9 * c;
+		}
+		return total;
+	}
+
 	/** 표의 한 줄. {@code lowerBetter} 면 작은 값이 낫다 (받은 줄). */
 	private record Row(String label, double a, double b, boolean decimals, boolean lowerBetter) {
 	}
@@ -77,7 +130,9 @@ final class BattleResult {
 		boolean vs = s.match.size() == 2;
 		double in = Motion.enter(Motion.clamp01(ms / (double) ENTER_MS));
 		BattleOverlay.veil(g, width, height, 0.62 * in);
-		double w = (vs ? 18 : 13.5) * c;
+		KeyBindings keys = s.human.keys();
+		String[][] hints = keyHints(keys);
+		double w = Math.max((vs ? 18 : 13.5) * c, keysWidth(g, hints, c) + 1.6 * c); // 키 안내가 카드 안에 들어가게
 		double h = (vs ? 19 : 16.6) * c;
 		double x = (width - w) / 2;
 		double y = (height - h) / 2;
@@ -98,11 +153,11 @@ final class BattleResult {
 		Theme.card(g, x, y, w, h, 0.9 * c, Theme.SURFACE, Theme.BORDER);
 		Theme.glow(g, x, y, w, h, 0.9 * c, tc, 0.7);
 		title(g, s, cx, y + 2.3 * c, c, ms, motion, tc, card);
-		long sec = s.match.time() / 1000;
 		String why = why(s);
+		String meta = (why.isEmpty() ? "" : why + "  ·  ") + clock(s.match.time()) + "  ·  시드 " + s.seed
+				+ (unrecorded(s) ? "  ·  기록 안 함" : "");
 		g.setColor(Theme.LABEL);
-		Theme.Type.BODY.draw(g, String.format(Locale.ROOT, "%s%s%d:%02d  ·  시드 %d", why, why.isEmpty() ? "" : "  ·  ",
-				sec / 60, sec % 60, s.seed), 0.5 * c, cx, y + 3.2 * c, Theme.Align.CENTER);
+		Theme.Type.BODY.draw(g, meta, 0.5 * c, cx, y + 3.2 * c, Theme.Align.CENTER);
 		double count = Motion.easeOutCubic(Motion.clamp01((ms - 120) / (double) COUNT_MS));
 		if (vs) {
 			GameSession.PlayerStats a = s.stats(0);
@@ -135,13 +190,50 @@ final class BattleResult {
 		for (int k = 0; k < CHOICES.length; k++) {
 			button(g, hits[k], CHOICES[k], k == focus, c);
 		}
-		KeyBindings keys = s.human.keys();
-		Theme.keys(g, new String[][] {
-				{ keys.describe(KeyAction.MOVE_LEFT, 1) + " " + keys.describe(KeyAction.MOVE_RIGHT, 1), "고르기" },
-				{ keys.describe(KeyAction.RETRY, 1), "확인" }, { keys.describe(KeyAction.MENU, 1), "메뉴로" } }, cx,
-				y + h - 0.6 * c, c);
+		Theme.keys(g, hints, cx, y + h - 0.6 * c, c);
 		g.setTransform(saved);
 		g.setComposite(base);
+	}
+
+	/** 판의 시간 "m:ss" (초 아래는 버린다). */
+	private static String clock(long ms) {
+		long sec = ms / 1000;
+		return String.format(Locale.ROOT, "%d:%02d", sec / 60, sec % 60);
+	}
+
+	/**
+	 * 이 판이 플레이 기록(전적)에 남지 않는가: 기준 AI 가 둔 사람 대 AI 판(모델을 불러오지 못했거나 판 도중 바뀜,
+	 * {@code GameSession.recordPlay} 와 같은 조건). lock 을 잡고 부른다.
+	 */
+	static boolean unrecorded(GameSession s) {
+		return s.settings.versusAi() && s.baseline(1);
+	}
+
+	/**
+	 * 새 기록의 내용 (꼬리표 둘째 줄). 사람 대 AI 는 "최단 승리 0:41" 또는 "3연승", 혼자 연습은 "최장 시간 0:41" 또는 "26줄".
+	 * 이 판을 더한 플레이 기록({@link GameSession#records()})에서 이 판의 값과 같은 최고 기록을 찾는다: 이긴 시간이 가장 빠른
+	 * 승리와 같으면 최단 승리, 아니면 지금 연승이 가장 긴 연승이면 연승. 혼자 연습은 버틴 시간(ms 까지 같은 판은 사실상 없다)을
+	 * 먼저 보고 그다음 지운 줄을 본다(같은 줄 수는 흔하다). 새 기록이 아니거나 알 수 없으면 빈 문자열. lock 을 잡고 부른다.
+	 */
+	static String recordDetail(GameSession s) {
+		if (!s.newBest()) {
+			return "";
+		}
+		PlayRecords r = s.records();
+		long t = s.match.time();
+		if (s.settings.versusAi()) {
+			PlayRecords.Versus v = r.versus(s.settings.difficulty().id());
+			if (s.result() == TimedMatch.Result.P1 && v.fastestWinMs() == t) {
+				return "최단 승리 " + clock(t);
+			}
+			return v.streak() >= 2 && v.streak() == v.bestStreak() ? v.streak() + "연승" : "";
+		}
+		PlayRecords.Solo so = r.solo(PlayRecords.soloSetup(s.settings.gravityCapG(), s.settings.scheduler().json()));
+		if (so.bestTimeMs() == t) {
+			return "최장 시간 " + clock(t);
+		}
+		int lines = s.match.player(0).game().linesTotal();
+		return so.bestLines() == lines ? lines + "줄" : "";
 	}
 
 	private static Color titleColor(TimedMatch.Result r) {
@@ -162,7 +254,7 @@ final class BattleResult {
 		};
 	}
 
-	/** 제목 (1.25배에서 240ms 에 1배로) 과 새 기록 꼬리표. */
+	/** 제목 (1.25배에서 240ms 에 1배로) 과 새 기록 꼬리표 (무슨 기록인지 알면 두 줄: "새 기록" / "최단 승리 0:41"). */
 	private static void title(Graphics2D g, GameSession s, double cx, double baseline, int c, long ms, boolean motion,
 			Color tc, Composite card) {
 		String text = titleText(s.result());
@@ -182,20 +274,34 @@ final class BattleResult {
 			return;
 		}
 		double pk = motion ? 0.6 + 0.4 * Motion.easeOutBack(u) : 1;
-		double px = 0.5 * c;
-		g.setFont(Theme.font(px, true));
-		float lw = Theme.textWidth(g, "새 기록");
+		String detail = recordDetail(s);
+		Font head = Theme.font(0.5 * c, true);
+		Font sub = Theme.font(Math.max(11, 0.42 * c), true);
+		g.setFont(head);
+		double lw = Theme.textWidth(g, "새 기록");
+		if (!detail.isEmpty()) {
+			g.setFont(sub);
+			lw = Math.max(lw, Theme.textWidth(g, detail));
+		}
 		double chipW = lw + 0.9 * c;
-		double chipH = 0.9 * c;
+		double chipH = detail.isEmpty() ? 0.9 * c : 1.5 * c;
+		double arc = Math.min(chipH, 0.9 * c);
 		double chipX = cx + tw / 2 + 0.45 * c;
 		double chipCy = baseline - 0.78 * c;
 		g.translate(chipX + chipW / 2, chipCy);
 		g.scale(pk, pk);
 		BattleFx.alpha(g, u);
-		Theme.card(g, -chipW / 2, -chipH / 2, chipW, chipH, chipH, Theme.GOLD, null);
-		Theme.glow(g, -chipW / 2, -chipH / 2, chipW, chipH, chipH, Theme.GOLD, 0.6);
+		Theme.card(g, -chipW / 2, -chipH / 2, chipW, chipH, arc, Theme.GOLD, null);
+		Theme.glow(g, -chipW / 2, -chipH / 2, chipW, chipH, arc, Theme.GOLD, 0.6);
 		g.setColor(Theme.BG_TOP);
-		Theme.text(g, "새 기록", 0, 0.18 * c, Theme.Align.CENTER);
+		g.setFont(head);
+		if (detail.isEmpty()) {
+			Theme.text(g, "새 기록", 0, 0.18 * c, Theme.Align.CENTER);
+		} else {
+			Theme.text(g, "새 기록", 0, -0.12 * c, Theme.Align.CENTER);
+			g.setFont(sub);
+			Theme.text(g, detail, 0, 0.47 * c, Theme.Align.CENTER);
+		}
 		g.setTransform(saved);
 		g.setComposite(card);
 	}
@@ -228,13 +334,18 @@ final class BattleResult {
 		Theme.drawNumber(g, String.valueOf((long) Math.floor(lines + 1e-9)), cx, baseline, Theme.Align.CENTER);
 	}
 
-	/** 사람 대 AI 의 표: 가운데에 이름, 0.27w·0.73w 에 두 사람의 값, 값 뒤에 가운데에서 바깥으로 자라는 비교 막대. */
+	/**
+	 * 사람 대 AI 의 표: 가운데에 이름, 0.27w·0.73w 에 두 사람의 값, 숫자 아래(기준선 0.12c 밑, 0.16c 굵기)에 가운데에서 바깥으로
+	 * 자라는 비교 막대. 더 나은 쪽은 막대가 진하고 숫자가 그 사람의 색이다. 숫자는 막대 위에 있지 않으므로 언제나 카드 바탕(줄무늬)
+	 * 위에서 읽힌다. 적을수록 나은 줄(받은 줄)은 막대 길이가 나은 쪽과 거꾸로 되므로 막대 없이 숫자 색만 쓴다.
+	 */
 	private static void table(Graphics2D g, Row[] rows, double x, double w, double first, int c, long ms,
 			boolean motion, Composite card) {
 		double step = 0.9 * c;
 		double cx = x + w / 2;
 		double gap = 1.5 * c;
 		double full = w / 2 - gap - 1.1 * c; // 가장 긴 막대도 카드 안쪽 줄무늬 안에서 끝난다
+		double barH = Math.max(2, 0.16 * c);
 		for (int k = 0; k < rows.length; k++) {
 			Row r = rows[k];
 			long start = 120 + 40L * k;
@@ -252,14 +363,13 @@ final class BattleResult {
 			}
 			int better = r.a() == r.b() ? -1 : (r.a() > r.b()) != r.lowerBetter() ? 0 : 1;
 			double sum = r.a() + r.b();
-			double barH = 0.5 * c;
-			double barY = by - 0.27 * c - barH / 2;
-			if (sum > 0) {
+			if (sum > 0 && !r.lowerBetter()) {
+				double barY = by + 0.12 * c;
 				double la = r.a() / sum * full * e;
 				double lb = r.b() / sum * full * e;
-				g.setColor(Fx.alpha(Theme.P1, better == 0 ? 0.45 : 0.22));
+				g.setColor(Fx.alpha(Theme.P1, better == 0 ? 0.9 : 0.35));
 				g.fill(new RoundRectangle2D.Double(cx - gap - la, barY, la, barH, barH, barH));
-				g.setColor(Fx.alpha(Theme.P2, better == 1 ? 0.45 : 0.22));
+				g.setColor(Fx.alpha(Theme.P2, better == 1 ? 0.9 : 0.35));
 				g.fill(new RoundRectangle2D.Double(cx + gap, barY, lb, barH, barH, barH));
 			}
 			g.setColor(Theme.LABEL);
@@ -344,7 +454,10 @@ final class BattleResult {
 
 	// ------------------------------------------------------------------ 끝난 이유
 
-	/** 결과 카드의 끝난 이유: 기권, 또는 패배 종류 (사람 대 AI 는 나를 기준으로). */
+	/**
+	 * 결과 카드의 끝난 이유: 기권, 또는 진 까닭 ("꼭대기까지 쌓임", "방해 줄에 밀려 넘침"). 사람 대 AI 에서 내가 졌으면 그대로,
+	 * AI 가 졌으면 "AI가 꼭대기까지 쌓임" 처럼 이름을 붙인다. 혼자 연습은 그대로.
+	 */
 	static String why(GameSession s) {
 		if (s.forfeited()) {
 			return "기권";
@@ -358,14 +471,18 @@ final class BattleResult {
 		if (a.isOver() && b.isOver()) {
 			return "동시에 끝남";
 		}
-		return a.isOver() ? topout(a.topout()) : "상대 " + topout(b.topout());
+		if (a.isOver()) {
+			return topout(a.topout());
+		}
+		String t = topout(b.topout());
+		return t.isEmpty() ? "" : s.name(1) + "가 " + t; // P2 의 이름은 "AI" (받침 없음)
 	}
 
+	/** 진 까닭 (블록 아웃·락 아웃은 꼭대기까지 쌓임, 가비지 아웃은 방해 줄에 밀려 넘침). 다른 화면과 같은 말("방해 줄")을 쓴다. */
 	private static String topout(GameModel.Topout t) {
 		return switch (t) {
-		case BLOCK_OUT -> "블록 아웃";
-		case LOCK_OUT -> "락 아웃";
-		case GARBAGE_OUT -> "가비지 아웃";
+		case BLOCK_OUT, LOCK_OUT -> "꼭대기까지 쌓임";
+		case GARBAGE_OUT -> "방해 줄에 밀려 넘침";
 		default -> "";
 		};
 	}

@@ -5,6 +5,7 @@ import java.awt.Color;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.awt.Shape;
+import java.awt.geom.AffineTransform;
 import java.awt.geom.Arc2D;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Line2D;
@@ -19,20 +20,26 @@ import kr.ac.jbnu.se.tetris.core.TimedMatch;
 import kr.ac.jbnu.se.tetris.settings.UserSettings;
 
 /**
- * 대전 화면의 움직이지 않는 글자 (runs/quality/SPEC.md V2, V11): 위 띠(시계, 속도 단계, 딥러닝 예측 승률 막대와 흐름, 크게
+ * 대전 화면의 움직이지 않는 글자 (runs/quality/SPEC.md V2, V11): 위 띠(시계, 블록 속도 단계, 딥러닝 예측 승률 막대와 흐름, 크게
  * 움직였을 때의 알림)와 보드 위 이름표. 숫자는 고정 폭으로 그려 바뀌어도 옆으로 흔들리지 않는다. 승률 막대는 실제 값을
  * τ = 180ms 로 부드럽게 따라간다(프레임 간격과 무관, {@link Motion#damp}). 그 따라가는 값만 상태로 갖는다(대전 화면 하나에 하나).
+ * 중력 단계는 메뉴의 "블록 속도"와 같은 말로 쓴다(AI 의 조작 빠르기인 "AI 속도"와 헷갈리지 않게).
  */
 final class BattleHud {
 
 	/** 승률 막대가 실제 값을 따라가는 시간 상수 (ms). */
 	static final int WIN_BAR_TAU_MS = 180;
+	/** 위 띠 안의 자리 (위 띠의 위에서 칸 단위): 블록 속도 줄의 기준선, 승률 막대의 위. 두 줄 글자가 붙지 않게 띄운다. */
+	private static final double SPEED_BASELINE = 1.5;
+	private static final double BAR_TOP = 2.36;
+	/** 승률 흐름을 솎을 때 한 칸으로 묶는 장치 화소 수 (칸마다 가장 높은 점과 가장 낮은 점, 그래서 꼭짓점은 폭의 화소 수까지). */
+	private static final int THIN_PX = 2;
 
 	private GameSession shownFor; // 아래 값이 어느 판의 것인가
 	private double shownP = Double.NaN; // 화면에 보이는 예측 승률
 	private long shownAt; // 그 값의 효과 시각 (ms)
 
-	/** 위 띠: 시계, 속도 단계, 예측 승률 막대와 흐름, 크게 움직였을 때의 알림. */
+	/** 위 띠: 시계, 블록 속도 단계, 예측 승률 막대와 흐름, 크게 움직였을 때의 알림. */
 	void paint(Graphics2D g, GameSession s, int width, int c, int y0, long now) {
 		TimedMatch m = s.match;
 		double cx = width / 2.0;
@@ -43,8 +50,8 @@ final class BattleHud {
 				Theme.Align.CENTER);
 		if (m.gravityLevel() >= 0) {
 			g.setColor(Theme.TEXT_DIM);
-			Theme.Type.BODY.draw(g, "속도 " + (m.gravityLevel() + 1) + "단계", 0.46 * c, cx, y0 + 1.5 * c,
-					Theme.Align.CENTER);
+			Theme.Type.BODY.draw(g, "블록 속도 " + (m.gravityLevel() + 1) + "단계", 0.46 * c, cx,
+					y0 + SPEED_BASELINE * c, Theme.Align.CENTER);
 		}
 		double p = s.p1Win();
 		if (m.size() < 2 || Double.isNaN(p)) {
@@ -62,15 +69,8 @@ final class BattleHud {
 		double w = 13 * c;
 		double h = 0.62 * c;
 		double x = cx - w / 2;
-		double y = y0 + 2.22 * c;
-		Shape track = new RoundRectangle2D.Double(x, y, w, h, h, h);
-		g.setColor(Theme.P2);
-		g.fill(track);
-		Shape old = g.getClip();
-		g.clip(new Rectangle2D.Double(x, y, w * q, h));
-		g.setColor(Theme.P1);
-		g.fill(track);
-		g.setClip(old);
+		double y = y0 + BAR_TOP * c;
+		winBar(g, x, y, w, h, q);
 		g.setColor(new Color(255, 255, 255, 210)); // 50% 눈금
 		g.fill(new Rectangle2D.Double(cx - 1, y - 0.12 * c, 2, h + 0.24 * c));
 		// "나 58%" · "42% AI": % 는 큰 숫자, 이름은 같은 기준선의 작은 굵은 글자
@@ -94,6 +94,18 @@ final class BattleHud {
 		}
 	}
 
+	/**
+	 * 승률 막대: P2 색 알약 위에 왼쪽부터 {@code q} 만큼 P1 색 (같은 알약을 잘라서). 알약은 둥근 카드({@link Theme#card})라서
+	 * 프레임마다 안티앨리어싱 도형을 칠하지 않고 조각 그림을 다시 쓴다(D3D 에서 싸다). 카드도 잘라내기를 따른다. 뒤의 g 색은 P1 이다.
+	 */
+	static void winBar(Graphics2D g, double x, double y, double w, double h, double q) {
+		Theme.card(g, x, y, w, h, h, Theme.P2, null);
+		Shape old = g.getClip();
+		g.clip(new Rectangle2D.Double(x, y, w * q, h));
+		Theme.card(g, x, y, w, h, h, Theme.P1, null);
+		g.setClip(old);
+	}
+
 	private static void swing(Graphics2D g, GameSession s, long age, double x, double chipY, double w, int c) {
 		boolean p1Gains = s.swingDelta > 0;
 		String text = s.name(p1Gains ? 0 : 1) + " ▲ " + Math.round(Math.abs(s.swingDelta) * 100) + "%p"
@@ -114,8 +126,8 @@ final class BattleHud {
 	// ------------------------------------------------------------------ 이름표
 
 	/**
-	 * 보드 위 이름과 꼬리표: 나(P1) / AI(난이도, AI 속도를 바꿨으면 "중급 · AI 속도 80%", 페르소나, 기준 AI) / 연습(방해 줄).
-	 * 이긴 보드는 이름 바로 뒤에 금색 "WIN". AI 가 생각하는 동안 차오르는 고리.
+	 * 보드 위 이름과 꼬리표: 나(꼬리표 없음) / AI(난이도, AI 속도를 바꿨으면 "중급 · AI 속도 80%", 페르소나, 기준 AI) / 연습(방해
+	 * 줄). 꼬리표 글자는 0.42c(11 화소 이상). 이긴 보드는 이름 바로 뒤에 금색 "WIN". AI 가 생각하는 동안 차오르는 고리.
 	 */
 	static void name(Graphics2D g, GameSession s, int i, int x, int baseline, int c, Color pc, boolean won) {
 		boolean solo = s.match.size() == 1;
@@ -124,7 +136,7 @@ final class BattleHud {
 		g.setColor(Theme.TEXT);
 		g.drawString(name, x, baseline);
 		int cx = x + g.getFontMetrics().stringWidth(name) + (int) Math.round(0.35 * c);
-		double fpx = 0.38 * c;
+		double fpx = Math.max(11, 0.42 * c);
 		int gap = (int) (0.2 * c);
 		if (won) {
 			cx += winChip(g, cx, baseline, c) + gap;
@@ -138,8 +150,7 @@ final class BattleHud {
 			return;
 		}
 		if (seat == null) {
-			Theme.chip(g, "P1", cx, baseline - 2, fpx, pc, chipBg);
-			return;
+			return; // 사람 대 AI 의 사람: 이름 "나" 가 이미 말해 준다
 		}
 		String level = seat.difficulty().name();
 		if (s.aiSpeed() != UserSettings.DEFAULT_AI_SPEED) { // AI 속도를 바꾼 판: "중급 · AI 속도 80%"
@@ -190,7 +201,8 @@ final class BattleHud {
 
 	/**
 	 * 예측 승률의 흐름: 가운데 줄(50%)보다 위는 P1 색, 아래는 P2 색으로 채운다. 결과 화면에서는 크게({@code labels}), 위 띠에서는
-	 * 작게 그린다.
+	 * 작게 그린다. 점이 그래프 폭의 장치 화소 수보다 많으면(긴 판, 블록마다 한 점) 솎는다({@link #chartPath}): 그린 모양은 같고,
+	 * 매 프레임 만드는 꼭짓점이 판 길이와 상관없이 폭(장치 화소)을 넘지 않는다.
 	 */
 	static void winChart(Graphics2D g, GameSession s, long end, double x, double y, double w, double h, boolean labels,
 			int c) {
@@ -198,27 +210,11 @@ final class BattleHud {
 		if (history.size() < 2 || end <= 0) {
 			return;
 		}
-		Path2D.Double line = new Path2D.Double();
-		Path2D.Double area = new Path2D.Double();
 		double mid = y + h / 2;
-		area.moveTo(x, mid);
-		boolean first = true;
-		for (double[] pt : history) {
-			double px = x + w * Math.min(1, pt[0] / end);
-			double py = y + h * (1 - pt[1]);
-			if (first) {
-				line.moveTo(px, py);
-				first = false;
-			} else {
-				line.lineTo(px, py);
-			}
-			area.lineTo(px, py);
-		}
-		double lastY = y + h * (1 - history.get(history.size() - 1)[1]);
-		line.lineTo(x + w, lastY);
-		area.lineTo(x + w, lastY);
-		area.lineTo(x + w, mid);
-		area.closePath();
+		AffineTransform t = g.getTransform();
+		ChartPath path = chartPath(history, end, x, y, w, h, Math.hypot(t.getScaleX(), t.getShearY()));
+		Path2D.Double line = path.line;
+		Path2D.Double area = path.area;
 		Shape old = g.getClip();
 		g.clip(new Rectangle2D.Double(x, y, w, h / 2));
 		g.setColor(Theme.withAlpha(Theme.P1, 70));
@@ -241,6 +237,115 @@ final class BattleHud {
 			chartLabel(g, s.name(0) + " 100%", x + 0.15 * c, y + 0.45 * c, false, c);
 			chartLabel(g, s.name(1) + " 100%", x + 0.15 * c, y + h - 0.15 * c, false, c);
 			chartLabel(g, "50%", x + w - 0.15 * c, mid - 0.12 * c, true, c);
+		}
+	}
+
+	/**
+	 * 흐름 그래프의 선과 채움 모양 (x 는 0 ~ {@code end} ms, y 는 위가 P1 100%). 점이 그래프 폭의 장치 화소 수({@code w × perPx})
+	 * 보다 많으면 두 화소 열마다 가장 높은 점과 가장 낮은 점만 나온 차례대로 남긴다(선의 위아래 끝이 그대로라 그린 모양이 같다).
+	 * 선은 마지막 값으로 오른쪽 끝까지, 채움은 가운데 줄(50%)까지 닫는다.
+	 *
+	 * @param perPx 사용자 좌표 1 이 장치 화소 몇 개인가 (그리는 변환의 배율)
+	 */
+	static ChartPath chartPath(List<double[]> history, long end, double x, double y, double w, double h, double perPx) {
+		int n = history.size();
+		double mid = y + h / 2;
+		double scale = Math.max(1e-3, perPx) / THIN_PX; // 사용자 좌표 1 이 솎는 칸 몇 개인가
+		int columns = Math.max(1, (int) Math.ceil(w * scale));
+		boolean thin = n > 2 * columns;
+		ChartPath path = new ChartPath(thin ? 2 * columns + 2 : n + 2, x, mid);
+		for (int k = 0; k < n; k++) {
+			double[] pt = history.get(k);
+			double px = x + w * Math.min(1, pt[0] / end);
+			double py = y + h * (1 - pt[1]);
+			if (thin) {
+				path.thinned((int) Math.min(columns - 1, Math.max(0, Math.floor((px - x) * scale))), k, px, py);
+			} else {
+				path.point(px, py);
+			}
+		}
+		path.flush();
+		double lastY = y + h * (1 - history.get(n - 1)[1]);
+		path.line.lineTo(x + w, lastY);
+		path.area.lineTo(x + w, lastY);
+		path.area.lineTo(x + w, mid);
+		path.area.closePath();
+		return path;
+	}
+
+	/**
+	 * 흐름 그래프의 꼭짓점을 선과 채움 모양에 함께 붙인다. 솎을 때는 칸마다 가장 높은 점과 가장 낮은 점을 모았다가 칸이 바뀔 때
+	 * 나온 차례대로 붙인다({@link #thinned}, 마지막에 {@link #flush}).
+	 */
+	static final class ChartPath {
+		final Path2D.Double line;
+		final Path2D.Double area;
+		/** 선에 붙인 데이터 점의 수 (시험용). */
+		int points;
+		private boolean started;
+		private int column = Integer.MIN_VALUE;
+		private double hiX;
+		private double hiY;
+		private double loX;
+		private double loY;
+		private int hiK;
+		private int loK;
+
+		ChartPath(int capacity, double x, double mid) {
+			line = new Path2D.Double(Path2D.WIND_NON_ZERO, capacity);
+			area = new Path2D.Double(Path2D.WIND_NON_ZERO, capacity + 3);
+			area.moveTo(x, mid);
+		}
+
+		/** 점 하나를 그대로 붙인다. */
+		void point(double px, double py) {
+			points++;
+			if (started) {
+				line.lineTo(px, py);
+			} else {
+				line.moveTo(px, py);
+				started = true;
+			}
+			area.lineTo(px, py);
+		}
+
+		/** 칸 {@code col} 의 {@code k} 번째 점: 칸이 바뀌면 앞 칸의 두 점을 붙이고 새 칸을 연다. */
+		void thinned(int col, int k, double px, double py) {
+			if (col != column) {
+				flush();
+				column = col;
+				hiX = loX = px;
+				hiY = loY = py;
+				hiK = loK = k;
+				return;
+			}
+			if (py < hiY) {
+				hiX = px;
+				hiY = py;
+				hiK = k;
+			}
+			if (py > loY) {
+				loX = px;
+				loY = py;
+				loK = k;
+			}
+		}
+
+		/** 모아 둔 칸의 점(가장 높은 점과 가장 낮은 점, 나온 차례대로)을 붙인다. */
+		void flush() {
+			if (column == Integer.MIN_VALUE) {
+				return;
+			}
+			if (hiK == loK) {
+				point(hiX, hiY);
+			} else if (hiK < loK) {
+				point(hiX, hiY);
+				point(loX, loY);
+			} else {
+				point(loX, loY);
+				point(hiX, hiY);
+			}
+			column = Integer.MIN_VALUE;
 		}
 	}
 

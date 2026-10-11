@@ -25,9 +25,10 @@ import kr.ac.jbnu.se.tetris.sand.SandRules;
  * <li>목표에 닿은 뒤 판의 모래가 멈추기를 기다린 블록의 비율과 평균 시간, 실행 실패율(목표를 바꾼 블록)</li>
  * <li>결정 시간: 진행 스레드에서 그 자리에서 고를 때의 계산 시간 p50·p95·최대 (게임은 일꾼 스레드가 생각 지연 동안 계산한다)</li>
  * </ul>
- * 실행 (시험 클래스까지 빌드한 뒤, Windows 는 경로 구분이 {@code ;}):
+ * 실행: {@code gradlew sandBench --args="0-5 12 240 6"}, 또는 (시험 클래스까지 빌드한 뒤, Windows 는 경로 구분이 {@code ;}):
+ *
  * <pre>
- * java -cp build/classes/java/main;build/classes/java/test kr.ac.jbnu.se.tetris.sand.ai.SandAiBench [단계] [판 수] [초] [스레드]
+ * java -Djava.awt.headless=true -Dtetris.sound=off -Dtetris.config=off -Dtetris.records=off -Dstdout.encoding=UTF-8 -cp build/classes/java/main;build/classes/java/test kr.ac.jbnu.se.tetris.sand.ai.SandAiBench [단계] [판 수] [초] [스레드]
  * </pre>
  * 단계는 {@code 1-5}, {@code 3}, {@code 1,3,5} 처럼 쓰고 {@code 0} 은 아무 데나 두는 비교 기준(같은 조작기와 상급 속도, 고르기만
  * 무작위)이다. 기본은 {@code 0-5} 단계, 단계마다 4판, 180초, 스레드 1 (스레드를 늘리면 빨리 끝나지만 결정 시간이 부풀 수

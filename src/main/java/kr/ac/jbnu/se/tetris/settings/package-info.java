@@ -67,7 +67,9 @@
  * <li>혼자 연습 (붙어 있음, GameSession): {@code withSolo(PlayRecords.soloSetup(gravityCapG, scheduler.json()), 지운 줄, 판
  * 시간 ms)}. 진 판과, 카운트다운이 끝난 뒤 그만둔 판을 남긴다.</li>
  * <li>모래 모드 (붙어 있음, SandSession): {@code new SandGame(seed, level, records().sand().bestScore())} 로 시작하고, 끝나면
- * {@code withSand(score(), maxMultiplier())}. 모래 패키지는 최고 점수를 따로 저장하지 않는다.</li>
+ * {@code withSand(score(), maxMultiplier())}. 모래 패키지는 최고 점수를 따로 저장하지 않는다. 저장 파일의 모래 기록에는 규칙
+ * 세대({@code record.sand.rules}, {@link kr.ac.jbnu.se.tetris.settings.PlayRecords#SAND_RULES})를 함께 적고, 세대가 다른 옛
+ * 기록(sand-0.2 까지)은 읽을 때 버려 모래 최고 점수를 sand-0.3 에서 새로 시작한다. 파일은 그대로 읽힌다.</li>
  * </ul></li>
  * <li><b>MenuPanel (붙어 있음, 10-07):</b> 열 때 {@code settings().menu()} 로 지난번 것을 고른다. 예: {@code difficulty =
  * menu.indexOf(VERSUS_LEVEL, 난이도 id 목록, 1)}, {@code persona = menu.indexOf(VERSUS_PERSONA, 페르소나 id 목록, 0)},

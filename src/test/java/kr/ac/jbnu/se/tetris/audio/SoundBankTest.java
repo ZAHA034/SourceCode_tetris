@@ -7,9 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
 
@@ -164,17 +168,31 @@ class SoundBankTest {
 
 	@Test
 	void aMissingRecordingFallsBackToTheSynthesizedSound() {
-		SoundBank bank = SoundBank.generate(name -> name.equals("land") ? null : Samples.read(name));
+		List<String> said = new ArrayList<>();
+		SoundBank bank = SoundBank.generate(name -> name.equals("land") ? null : Samples.read(name), said::add);
 		assertFalse(bank.recorded(Sfx.LAND, 0), "읽지 못한 녹음은 합성음으로");
 		assertTrue(bank.recorded(Sfx.LOCK, 0), "다른 녹음은 그대로 쓴다");
 		assertEquals(SoundBank.target(Sfx.LAND, 0), Loudness.f100(bank.clip(Sfx.LAND, 0)), 0.3, "합성음도 같은 크기");
-		SoundBank broken = SoundBank.generate(name -> {
+		assertEquals(List.of(), said, "null 은 loader 의 뜻이라 알리지 않는다 (까닭은 loader 가 알린다: Samples.load)");
+		Function<String, float[]> failing = name -> {
 			throw new IllegalStateException("읽다 실패 (시험)");
-		});
+		};
+		SoundBank broken = SoundBank.generate(failing, said::add);
 		for (Sfx e : RECORDED) {
 			assertFalse(broken.recorded(e, 0), e + ": 읽다가 예외가 나도 합성음으로");
 			assertEquals(SoundBank.target(e, 0), Loudness.f100(broken.clip(e, 0)), 0.3, e.name());
 		}
+		// 녹음 이름은 JVM 전체에서 한 번만 알린다. 이 시험 말고는 녹음 이름을 알리는 곳이 없다(개발 환경에서는 13 개가 다 읽힌다)
+		String head = "효과음 녹음을 읽지 못해 합성음으로 대신함: ";
+		String tail = " (java.lang.IllegalStateException: 읽다 실패 (시험))";
+		Set<String> named = new HashSet<>();
+		for (String line : said) {
+			assertTrue(line.startsWith(head) && line.endsWith(tail), "loader 가 던진 예외를 알린다: " + line);
+			assertTrue(named.add(line.substring(head.length(), line.length() - tail.length())), "이름마다 한 번: " + line);
+		}
+		assertEquals(new HashSet<>(Samples.NAMES), named, "읽으려 한 녹음 13 개를 모두 알린다");
+		SoundBank.generate(failing, said::add);
+		assertEquals(Samples.NAMES.size(), said.size(), "다시 만들어도 이미 알린 녹음은 알리지 않는다");
 	}
 
 	@Test

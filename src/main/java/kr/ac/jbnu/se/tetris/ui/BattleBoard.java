@@ -103,7 +103,7 @@ final class BattleBoard {
 		BattleFx.clearFlash(g, s, i, geo, now, st);
 		BattleFx.lockFlash(g, s, i, geo, now, st, dy);
 		if (!game.isOver()) {
-			piece(g, p, geo, now, st, dy);
+			piece(g, p, geo, now, st, dy, !s.over());
 		}
 		if (clip != null) {
 			g.setClip(clip);
@@ -171,9 +171,10 @@ final class BattleBoard {
 
 	/**
 	 * 고스트와 움직이는 블록. 바닥에 닿아 있으면 남은 고정 지연만큼 어두워지고(0.65 + 0.35·남은 시간/500 을 곱한 색), 리셋이 13 번을
-	 * 넘으면 1 화소 흰 테두리가 2 Hz 로 깜빡인다 (SPEC V12, 언제나 켜짐).
+	 * 넘으면 1 화소 흰 테두리가 2 Hz 로 깜빡인다 (SPEC V12, 언제나 켜짐). 판이 끝나면({@code live} 가 아니면) 깜빡이지 않는다.
 	 */
-	private static void piece(Graphics2D g, TimedPlayer p, BattleGeo geo, long now, BattleStyle st, double dy) {
+	private static void piece(Graphics2D g, TimedPlayer p, BattleGeo geo, long now, BattleStyle st, double dy,
+			boolean live) {
 		PieceState piece = p.piece();
 		int code = piece.type().code();
 		int c = geo.c();
@@ -188,7 +189,7 @@ final class BattleBoard {
 		}
 		boolean grounded = p.grounded();
 		double shade = grounded ? 0.35 * (1 - Motion.clamp01(p.lockTimer() / (double) TimedPlayer.LOCK_DELAY_MS)) : 0;
-		double ring = grounded && p.resets() >= RESETS_WARN ? 0.3 + 0.4 * Motion.pulse(now, st.maxHz()) : 0;
+		double ring = live && grounded && p.resets() >= RESETS_WARN ? 0.3 + 0.4 * Motion.pulse(now, st.maxHz()) : 0;
 		int gap = c >= 14 ? 1 : 0;
 		for (int[] cell : piece.cells()) {
 			// 숨김 영역의 아래 두 줄까지는 보드 위 여백에 그린다(막 나온 블록도 또렷하게)

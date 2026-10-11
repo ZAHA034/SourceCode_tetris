@@ -11,6 +11,7 @@ import java.awt.Rectangle;
 import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.UnaryOperator;
@@ -34,8 +35,8 @@ import kr.ac.jbnu.se.tetris.settings.UserSettings;
  * 모래 화면을 창 없이 그려 본다: 카운트다운, 판 도중(세 창 크기와 아주 작은 창), 색약 색상과 무늬, 일시정지(판을 가린다), 끝
  * 카드와 새 기록, 오류 카드가 예외 없이 그려진다. 알갱이가 판 자리에 정수 배로 그려지는 것, 지우기의 반짝임이 깜빡임이 아니라
  * 한 번의 맥박인 것(번쩍임 줄이기와 효과 끔 포함), 사라질 때의 조각, 고스트 설정, 기다리는 블록, 판이 끝나면 아래부터 회색이 되는
- * 것, 결과 카드의 시간과 단추 셋, 키(P, Esc, Enter, 멈춘 동안 버리는 조작)와 소리를 본다. 배치는 사람이 그림으로 확인한다
- * ({@code SandScreens}).
+ * 것, 결과 카드의 시간과 단추 셋, 키(P, Esc, Enter, 멈춘 동안 버리는 조작)와 소리, 얇은 띠(sand-0.3)의 옅은 밝힘과 벽
+ * 삼각형을 본다. 배치는 사람이 그림으로 확인한다({@code SandScreens}).
  */
 class SandPanelTest {
 
@@ -335,7 +336,7 @@ class SandPanelTest {
 		assertNotNull(panel.button(0), "결과 카드의 단추");
 		press(panel, KeyEvent.VK_ENTER);
 		assertEquals(0, actions.restarts.get());
-		assertFalse(panel.resultReady(), "같은 판 다시 키(창이 듣는다)도 아직");
+		assertFalse(panel.resultReady(), "결과 카드는 아직 키와 마우스를 받지 않는다");
 
 		now.set(overAt + ms(SandFx.OVER_KEYS_AT + 300));
 		paint(panel, 1280, 720);
@@ -353,7 +354,10 @@ class SandPanelTest {
 		press(panel, KeyEvent.VK_RIGHT);
 		assertEquals(SandCards.MENU, panel.focus(), "오른쪽 끝에서 멈춘다");
 		press(panel, KeyEvent.VK_R);
-		assertEquals(1, actions.menus.get(), "고른 단추가 메뉴로");
+		assertEquals(1, actions.restarts.get(), "R 은 고른 단추와 상관없이 언제나 다시 하기 (대전 결과 카드와 같다)");
+		assertEquals(0, actions.menus.get());
+		press(panel, KeyEvent.VK_ENTER);
+		assertEquals(1, actions.menus.get(), "확인 키(Enter)는 고른 단추(메뉴로)");
 		press(panel, KeyEvent.VK_ESCAPE);
 		assertEquals(2, actions.menus.get(), "Esc 는 언제나 메뉴로");
 
@@ -367,8 +371,67 @@ class SandPanelTest {
 		panel.click((int) same.getCenterX(), (int) same.getCenterY());
 		assertEquals(2, actions.sameSeed.get());
 		panel.click(5, 5);
-		assertEquals(2, actions.sameSeed.get() + actions.restarts.get(), "단추 밖은 아무것도 하지 않는다");
-		assertEquals(4, heard.stops.get(), "판을 떠날 때마다 앞 판의 소리를 끝낸다");
+		assertEquals(2, actions.sameSeed.get(), "단추 밖은 아무것도 하지 않는다");
+		assertEquals(1, actions.restarts.get());
+		assertEquals(5, heard.stops.get(), "판을 떠날 때마다 앞 판의 소리를 끝낸다");
+	}
+
+	@Test
+	void theResultCardUsesTheBattleKeyHintsAndWidensToFitThem() {
+		// 결과 카드 아래 키 안내는 대전과 같다: "← → 고르기 · Enter 확인 · R 다시 하기 · Esc 메뉴로"
+		SaveData save = SaveData.inMemory();
+		AtomicLong now = new AtomicLong();
+		SandSession s = new SandSession(SandSessionTest.nearlyFull(10L, 0), save, x -> {
+		}, now::get);
+		SandPanel panel = new SandPanel(new Counts(), save);
+		panel.setSession(s);
+		play(s, 60_000);
+		assertTrue(s.over());
+		s.finishIfOver();
+		now.set(s.overAtNanos() + ms(SandPanel.OVER_SETTLED_MS));
+		String[][] hints = BattleResult.keyHints(s.human.keys());
+		assertEquals(List.of("고르기", "확인", "다시 하기", "메뉴로"), List.of(hints[0][1], hints[1][1], hints[2][1], hints[3][1]));
+		for (int[] wh : new int[][] { { 1280, 720 }, { 1920, 1080 } }) {
+			BufferedImage img = paint(panel, wh[0], wh[1]);
+			int c = panel.boardBounds().width / SandRules.COLS;
+			Graphics2D g = img.createGraphics();
+			double keys = BattleResult.keysWidth(g, hints, c);
+			g.dispose();
+			Rectangle left = panel.button(SandCards.RETRY);
+			Rectangle right = panel.button(SandCards.MENU);
+			int span = right.x + right.width - left.x; // 단추 셋은 카드 안쪽 너비(카드 - 1.6c)를 채운다
+			assertTrue(span + 2 >= keys, wh[0] + ": 키 안내(" + keys + ")가 카드 안에 들어가게 넓힌다: 단추 폭 " + span);
+		}
+	}
+
+	@Test
+	void theWordsMatchTheBattleScreensAndTheRules() {
+		assertEquals("새 기록", SandHud.NEW_BEST, "대전 결과 카드의 꼬리표와 같은 말 (느낌표 없음)");
+		// 목표 카드의 끝나는 조건은 도움말·메뉴와 같은 말이고, 결과 카드의 끝난 이유도 그 말을 줄인 것이다
+		assertTrue(List.of(SandHud.GOAL_LINES).contains("점선 위까지 쌓이면 끝나요"));
+		assertTrue(List.of(HelpPanel.SAND_LINES).contains("점선 위까지 쌓이면 끝나요"));
+		assertEquals("점선 위까지 쌓임", SandCards.OVER_REASON);
+	}
+
+	@Test
+	void theGoalCardShowsTheEndConditionWhenItFitsAndDropsItInATinyWindow() {
+		SandSession s = new SandSession(new SandGame(11L, 1, 0), SaveData.inMemory(), x -> {
+		}, () -> 0L);
+		SandPanel panel = new SandPanel(new Counts(), SaveData.inMemory());
+		panel.setSession(s);
+		// 목표 카드의 글자(판 왼쪽 옆 칸 아래쪽)를 끝나는 조건까지 그렸는지: 세 문장을 다 그린 그림과 앞 두 문장만 그린 그림을 비교한다
+		for (int[] wh : new int[][] { { 1280, 720 }, { 1920, 1080 } }) {
+			BufferedImage img = paint(panel, wh[0], wh[1]);
+			Rectangle b = panel.boardBounds();
+			int c = b.width / SandRules.COLS;
+			int x0 = b.x - (int) Math.round(0.7 * c) - (int) Math.round(6.2 * c);
+			int x1 = x0 + (int) Math.round(6.2 * c);
+			int y0 = b.y + b.height - (int) Math.round(2.2 * c); // 카드 아래 2.2칸: 셋째 문장이 놓이는 곳
+			int y1 = b.y + b.height - (int) Math.round(0.25 * c);
+			assertTrue(brightCount(img, x0 + 4, y0, x1 - 4, y1, 90) > 20,
+					wh[0] + ": 카드 아래쪽에 끝나는 조건 문장이 보인다");
+		}
+		paint(panel, 320, 200); // 아주 작은 창: 넘치는 문장은 빼고 그린다 (예외 없음)
 	}
 
 	@Test
@@ -590,6 +653,127 @@ class SandPanelTest {
 		assertEquals(0, SandFx.overFlash(SandFx.OVER_FLASH_AT, 1, true), 1e-9, "번쩍임 줄이기면 흰 번쩍임이 없다");
 	}
 
+	/** 얇은 띠 표시의 수: 들어오는 시간, 효과 세기·번쩍임 줄이기, 반짝임보다 늘 옅다. */
+	@Test
+	void theThinBandMathIsGentle() {
+		assertEquals(0, SandFx.thinIn(-1), 1e-9, "띠가 없다");
+		assertEquals(0, SandFx.thinIn(SandFx.THIN_DELAY_MS), 1e-9, "잠깐 이어졌다 끊기는 띠는 보이지 않는다");
+		assertEquals(0.5, SandFx.thinIn(SandFx.THIN_DELAY_MS + SandFx.THIN_IN_MS / 2), 1e-9);
+		assertEquals(1, SandFx.thinIn(SandFx.THIN_DELAY_MS + SandFx.THIN_IN_MS), 1e-9);
+		double lo = 1;
+		double hi = 0;
+		for (int x = 0; x < SandRules.WIDTH; x++) {
+			for (long t = 0; t < SandFx.THIN_WAVE_MS; t += 70) {
+				double v = SandFx.thinMix(x, t, 1, false);
+				lo = Math.min(lo, v);
+				hi = Math.max(hi, v);
+				assertEquals(SandFx.THIN_STEADY, SandFx.thinMix(x, t, 1, true), 1e-9, "번쩍임 줄이기면 움직이지 않는다");
+				assertEquals(SandFx.THIN_STEADY, SandFx.thinMix(x, t, 0, false), 1e-9, "효과를 끄면 움직이지 않는다");
+			}
+		}
+		assertEquals(SandFx.THIN_MIX, lo, 0.01, "물결의 바닥");
+		assertEquals(SandFx.THIN_MIX + SandFx.THIN_WAVE, hi, 0.01, "물결의 꼭대기");
+		assertTrue(hi < SandFx.CALM_MAX + 0.05 && hi < SandFx.pulseMix(0, 1, false) / 1.5,
+				"지워질 덩어리의 반짝임(흰색 1.0, 번쩍임 줄이기 0.5)보다 옅다: " + hi);
+		assertTrue(SandHud.GOAL_LINES[0].contains(SandHud.GOAL_MARK), SandHud.GOAL_LINES[0]);
+	}
+
+	/**
+	 * 얇은 띠 (sand-0.3): 맨 아래 세 행의 파랑(240알)은 양쪽 벽을 이었지만 지우기 문턱(640알)보다 작아 남는다. 0.15초가 지나면
+	 * 0.25초에 걸쳐 옅게 밝아지고 판 바깥 양쪽에 띠 색 삼각형이 생기고, 목표 카드의 "두툼하게" 가 모래색이 된다. 효과를 꺼도 보이고,
+	 * 효과를 끄거나 번쩍임 줄이기면 움직이지 않는다. 보통 세기에서는 빛 물결이 왼쪽에서 오른쪽으로 흐른다.
+	 */
+	@Test
+	void aThinBandIsLitGentlyWithMarksAtBothWalls() {
+		double[][] normal = thinBand(UserSettings.EFFECTS_NORMAL, false, 100, 700, 1050);
+		assertEquals(0, normal[0][1], 0.01, "0.15초 전에는 표시가 없다 (삼각형 화소 " + normal[0][1] + ")");
+		assertEquals(0, normal[0][3], 0.01, "0.15초 전에는 목표 카드 글자도 그대로");
+		assertTrue(normal[1][0] > normal[0][0] + 10, "들어온 뒤 띠가 밝다: " + normal[0][0] + " → " + normal[1][0]);
+		assertTrue(normal[1][1] > 20 && normal[1][2] > 20, "왼쪽·오른쪽 벽 바깥에 삼각형: " + normal[1][1] + ", " + normal[1][2]);
+		assertTrue(normal[1][3] > 20, "목표 카드의 '" + SandHud.GOAL_MARK + "' 가 모래색: 화소 " + normal[1][3]);
+		assertTrue(Math.abs(normal[1][0] - normal[2][0]) > 3, "빛 물결이 흐른다: " + normal[1][0] + " / " + normal[2][0]);
+		double[][] off = thinBand(UserSettings.EFFECTS_OFF, false, 100, 700, 1050);
+		assertTrue(off[1][0] > off[0][0] + 10, "효과를 꺼도 보인다: " + off[0][0] + " → " + off[1][0]);
+		assertEquals(off[1][0], off[2][0], 0.01, "효과를 끄면 움직이지 않는다");
+		assertTrue(off[1][1] > 20 && off[1][3] > 20, "효과를 꺼도 벽 삼각형과 목표 카드 글자");
+		double[][] calm = thinBand(UserSettings.EFFECTS_NORMAL, true, 100, 700, 1050);
+		assertTrue(calm[1][0] > calm[0][0] + 10);
+		assertEquals(calm[1][0], calm[2][0], 0.01, "번쩍임 줄이기면 움직이지 않는다");
+	}
+
+	/**
+	 * 맨 아래 세 행이 파랑인 판을 판 시각 {@code ages}(ms) 마다 그려 {띠 왼쪽 4분의 1 의 평균 밝기, 왼쪽 벽 바깥 삼각형 자리의 파란
+	 * 화소 수, 오른쪽 벽 바깥의 파란 화소 수, 목표 카드 글자 자리(그림 아래)의 모래색 화소 수} 를 잰다.
+	 */
+	private static double[][] thinBand(int effects, boolean calm, long... ages) {
+		SandField f = SandField.standard(62L);
+		for (int y = SandRules.HEIGHT - 3; y < SandRules.HEIGHT; y++) {
+			for (int x = 0; x < SandRules.WIDTH; x++) {
+				f.set(y, x, Grain.of(SandColor.BLUE, (x + y) & 3, y % SandRules.GRAIN, x % SandRules.GRAIN));
+			}
+		}
+		SandPanel panel = new SandPanel(new Counts(),
+				settings(u -> u.withEffects(effects).withCalmFlash(calm).withGhost(false)));
+		SandSession s = new SandSession(SandGame.fromField(62L, 1, 0, f), SaveData.inMemory(), x -> {
+		}, () -> 0L);
+		panel.setSession(s);
+		assertEquals(0, s.game().clears(), "240알은 지워지지 않는다");
+		assertEquals(3 * SandRules.WIDTH, s.game().thinGrains());
+		double[][] out = new double[ages.length][];
+		for (int i = 0; i < ages.length; i++) {
+			while (s.game().time() < ages[i]) {
+				s.advance(null, false);
+			}
+			BufferedImage img = paint(panel, 1280, 720);
+			Rectangle b = panel.boardBounds();
+			int px = b.width / SandRules.WIDTH;
+			int c = b.width / SandRules.COLS;
+			int y0 = b.y + b.height - 3 * px;
+			double sum = 0;
+			int n = 0;
+			for (int y = y0; y < b.y + b.height; y++) {
+				for (int x = b.x; x < b.x + b.width / 4; x++) {
+					sum += luma(img.getRGB(x, y));
+					n++;
+				}
+			}
+			int textTop = b.y + (int) Math.round((13.3 + 1.15 + 2.4 + 0.3) * c); // 목표 카드의 그림 아래 (SandHud.goal)
+			out[i] = new double[] { sum / n, bluish(img, b.x - c, y0 - c, b.x, b.y + b.height + 2),
+					bluish(img, b.x + b.width + 1, y0 - c, b.x + b.width + c, b.y + b.height + 2),
+					sandy(img, 0, textTop, b.x - c, b.y + b.height) };
+		}
+		return out;
+	}
+
+	/** 한 영역에서 모래색(주황, {@link Theme#SAND})이 뚜렷한 화소 수: 빨강이 밝고 파랑보다 70 넘게 크다(회색 글자는 아니다). */
+	private static int sandy(BufferedImage img, int x0, int y0, int x1, int y1) {
+		int n = 0;
+		for (int y = y0; y < y1; y++) {
+			for (int x = x0; x < x1; x++) {
+				int rgb = img.getRGB(x, y);
+				int r = (rgb >> 16) & 255;
+				int bl = rgb & 255;
+				n += r > 170 && r - bl > 70 ? 1 : 0;
+			}
+		}
+		return n;
+	}
+
+	/** 한 영역에서 파랑이 뚜렷한(파랑이 빨강·초록보다 50 넘게 큰) 화소 수. */
+	private static int bluish(BufferedImage img, int x0, int y0, int x1, int y1) {
+		int n = 0;
+		for (int y = y0; y < y1; y++) {
+			for (int x = x0; x < x1; x++) {
+				int rgb = img.getRGB(x, y);
+				int r = (rgb >> 16) & 255;
+				int g = (rgb >> 8) & 255;
+				int bl = rgb & 255;
+				n += bl - Math.max(r, g) > 50 ? 1 : 0;
+			}
+		}
+		return n;
+	}
+
 	@Test
 	void aHardDropBumpsTheBoardOnlyWithScreenShakeOn() {
 		SandSession s = new SandSession(new SandGame(58L, 1, 0), SaveData.inMemory(), x -> {
@@ -608,6 +792,174 @@ class SandPanelTest {
 			s.advance(null, false);
 		}
 		assertTrue(same(paint(shake, 1280, 720), paint(still, 1280, 720)), "튕김이 끝나면 같은 그림");
+	}
+
+	@Test
+	void theTimerRunsOnlyWhileShownAndRepaintsOnlyWhileThePictureCanChange() {
+		SandPanel panel = new SandPanel(new Counts(), SaveData.inMemory());
+		assertFalse(panel.ticking(), "창에 붙지 않은 패널(시험, 화면 확인 도구)은 타이머를 켜지 않아 판을 붙잡지 않는다");
+		panel.showingChanged(true);
+		assertTrue(panel.ticking(), "화면이 보이면 돈다");
+		panel.showingChanged(false);
+		assertFalse(panel.ticking(), "다른 화면으로 가면 멈춘다");
+		assertFalse(panel.needsFrame(), "판이 없으면 그리지 않는다");
+
+		AtomicLong now = new AtomicLong(ms(10_000));
+		SandSession s = new SandSession(SandSessionTest.nearlyFull(61L, 0), SaveData.inMemory(), x -> {
+		}, now::get);
+		panel.setSession(s);
+		assertTrue(panel.needsFrame(), "판 도중은 언제나 그린다");
+		s.togglePause();
+		assertTrue(panel.needsFrame(), "일시정지 카드가 들어오는 동안");
+		now.addAndGet(ms(SandPanel.PAUSE_SETTLED_MS));
+		assertTrue(panel.needsFrame());
+		// 처음 한 장은 카드 조각 그림을 만드느라 모서리 화소 몇 개가 다를 수 있다 (게임은 다 들어온 뒤에도 몇 장 더 그린다)
+		paint(panel, 1280, 720);
+		BufferedImage paused = paint(panel, 1280, 720);
+		now.addAndGet(ms(1));
+		assertFalse(panel.needsFrame(), "다 들어온 일시정지 카드는 다시 그리지 않는다");
+		now.addAndGet(ms(5_000));
+		assertTrue(same(paused, paint(panel, 1280, 720)), "멈춘 판은 그 뒤로 같은 그림");
+		s.togglePause();
+		assertTrue(panel.needsFrame(), "계속하면 카드가 걷히고 카운트다운한다");
+
+		play(s, 60_000);
+		assertTrue(s.over());
+		long at = s.overAtNanos();
+		now.set(at + ms(SandFx.OVER_CARD_AT + 100));
+		assertTrue(panel.needsFrame(), "결과 카드가 들어오는 동안");
+		now.set(at + ms(SandPanel.OVER_SETTLED_MS));
+		assertTrue(panel.needsFrame());
+		now.set(at + ms(SandPanel.OVER_SETTLED_MS + 1));
+		assertFalse(panel.needsFrame(), "다 들어온 결과 카드는 다시 그리지 않는다");
+		paint(panel, 1280, 720);
+		BufferedImage result = paint(panel, 1280, 720);
+		now.set(at + ms(SandPanel.OVER_SETTLED_MS + 30_000));
+		assertTrue(same(result, paint(panel, 1280, 720)), "끝난 판은 그 뒤로 같은 그림");
+		now.set(at + ms(SandPanel.OVER_SETTLED_MS - 500));
+		assertTrue(same(result, paint(panel, 1280, 720)), "회색과 결과 카드는 그리기를 멈추기 0.5초도 더 전에 다 들어왔다");
+
+		SandSession broken = new SandSession(new SandGame(62L, 1, 0), SaveData.inMemory(), x -> {
+		}, now::get);
+		broken.fail(new IllegalStateException("시험용"));
+		panel.setSession(broken);
+		assertTrue(panel.needsFrame());
+		now.addAndGet(ms(SandPanel.OVER_SETTLED_MS + 1));
+		assertFalse(panel.needsFrame(), "오류 카드도 그대로다");
+	}
+
+	@Test
+	void leavingStopsTheGameBeforeSilencingItAndThenPlaysTheMenuSound() {
+		List<String> heard = new CopyOnWriteArrayList<>();
+		SandSession.Speaker speaker = new SandSession.Speaker() {
+			@Override
+			public void play(Cue cue) {
+				heard.add(cue.sfx().name());
+			}
+
+			@Override
+			public void stopAll() {
+				heard.add("stopAll");
+			}
+		};
+		AtomicLong now = new AtomicLong();
+		SandSession[] current = new SandSession[1];
+		SandPanel panel = new SandPanel(new GamePanel.Actions() { // 창(TetrisApp)처럼 판을 멈춘다
+			@Override
+			public void restart(boolean sameSeed) {
+				heard.add(sameSeed ? "same" : "restart");
+				current[0].quit();
+			}
+
+			@Override
+			public void menu() {
+				heard.add("menu");
+				current[0].quit();
+			}
+		}, SaveData.inMemory());
+
+		current[0] = new SandSession(new SandGame(63L, 1, 0), SaveData.inMemory(), x -> {
+		}, now::get);
+		current[0].speaker(speaker);
+		panel.setSession(current[0]);
+		panel.onKey(KeyEvent.VK_ESCAPE, true); // 판 도중 Esc
+		panel.onKey(KeyEvent.VK_ESCAPE, false);
+		assertEquals(List.of("menu", "stopAll", "MENU_BACK"), heard,
+				"판을 먼저 멈추고 울리던 소리를 끝낸 뒤 메뉴 소리 (그 틈에 판이 낸 소리가 메뉴 위로 남지 않는다)");
+
+		current[0] = new SandSession(SandSessionTest.nearlyFull(64L, 0), SaveData.inMemory(), x -> {
+		}, now::get);
+		current[0].speaker(speaker);
+		panel.setSession(current[0]);
+		play(current[0], 60_000);
+		current[0].finishIfOver();
+		now.set(current[0].overAtNanos() + ms(SandFx.OVER_KEYS_AT));
+		heard.clear();
+		press(panel, KeyEvent.VK_ENTER);
+		assertEquals(List.of("restart", "stopAll", "MENU_SELECT"), heard, "다시 하기도 앞 판을 멈춘 뒤 그 소리를 끝낸다");
+	}
+
+	@Test
+	void aLongWaitForTheSandShowsAHintBelowTheSpawn() {
+		SandSession s = new SandSession(new SandGame(65L, 1, 0), SaveData.inMemory(), x -> {
+		}, () -> 0L);
+		SandPanel panel = new SandPanel(new Counts(), SaveData.inMemory());
+		panel.setSession(s);
+		SandGame g = s.game();
+		int seen = -1;
+		long spawnedAt = 0;
+		long waitStart = -1;
+		BufferedImage brief = null;
+		BufferedImage longer = null;
+		while (longer == null && !s.over() && g.time() < 120_000) { // 블록이 나오고 150ms 뒤 그 자리에 하드드롭만 한다
+			Input in = null;
+			if (g.piece() != null) {
+				if (g.spawns() != seen) {
+					seen = g.spawns();
+					spawnedAt = g.time();
+				} else if (g.time() - spawnedAt >= 150) {
+					in = Input.HD;
+				}
+			}
+			boolean before = g.waiting();
+			s.advance(in, false);
+			if (g.waiting() && !before) {
+				waitStart = g.time();
+			}
+			long waited = g.waiting() ? g.time() - waitStart : -1;
+			assertEquals(waited, SandPanel.waitedMs(g), "기다림은 고정한 그 틱부터 잰다");
+			if (waited == 300) {
+				brief = paint(panel, 1280, 720);
+			} else if (waited == SandPanel.WAIT_HINT_MS + 160 && brief != null) {
+				longer = paint(panel, 1280, 720);
+			}
+		}
+		assertNotNull(longer, "하드드롭만 하면 곧 다음 블록이 0.76초 넘게 모래를 기다린다");
+		Rectangle b = panel.boardBounds();
+		int c = b.width / SandRules.COLS;
+		int top = b.y + 2 * c + Math.round(0.25f * c); // 넘침 선 바로 아래
+		int x0 = b.x + b.width / 2 - 2 * c;
+		int x1 = b.x + b.width / 2 + 2 * c;
+		int hint = chipPixels(longer, x0, top, x1, top + c);
+		int none = chipPixels(brief, x0, top, x1, top + c);
+		assertTrue(hint > c * c, "0.6초를 넘게 기다리면 넘침 선 아래에 모래 주황 꼬리표: " + hint);
+		assertTrue(none < hint / 10, "잠깐 기다리는 동안은 없다: " + none);
+	}
+
+	/** 한 영역에서 기다림 꼬리표의 바탕(모래 주황 {@link Theme#SAND}, 알파 235)과 거의 같은 색의 화소 수. */
+	private static int chipPixels(BufferedImage img, int x0, int y0, int x1, int y1) {
+		int n = 0;
+		for (int y = y0; y < y1; y++) {
+			for (int x = x0; x < x1; x++) {
+				int rgb = img.getRGB(x, y);
+				int r = (rgb >> 16) & 255;
+				int g = (rgb >> 8) & 255;
+				int b = rgb & 255;
+				n += Math.abs(r - Theme.SAND.getRed()) <= 24 && Math.abs(g - Theme.SAND.getGreen()) <= 18
+						&& Math.abs(b - Theme.SAND.getBlue()) <= 24 ? 1 : 0;
+			}
+		}
+		return n;
 	}
 
 	private static boolean same(BufferedImage a, BufferedImage b) {

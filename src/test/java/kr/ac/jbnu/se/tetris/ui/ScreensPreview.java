@@ -27,6 +27,7 @@ import kr.ac.jbnu.se.tetris.core.PieceType;
 import kr.ac.jbnu.se.tetris.sand.SandColor;
 import kr.ac.jbnu.se.tetris.settings.KeyAction;
 import kr.ac.jbnu.se.tetris.settings.MenuMemory;
+import kr.ac.jbnu.se.tetris.settings.PlayRecords;
 import kr.ac.jbnu.se.tetris.settings.SaveData;
 import kr.ac.jbnu.se.tetris.settings.UserSettings;
 
@@ -36,7 +37,8 @@ import kr.ac.jbnu.se.tetris.settings.UserSettings;
  * <ul>
  * <li>{@code menu-<모드>-1280.png}: 모드마다 (사람 대 AI 시작 단추, 난이도·페르소나, AI 속도 80%, 혼자 연습, 모래 모드),
  * {@code menu-loading-1280.png}·{@code menu-problem-1280.png}·{@code menu-nomodels-1280.png}: 모델 상태(불러오는 중, 고른 AI 의
- * 모델이 없음, 모델 묶음이 없음), {@code menu-effects-off-1280.png}: 효과 끔(떨어지는 블록 없음), {@code menu-1920.png}.</li>
+ * 모델이 없음, 모델 묶음이 없음), {@code menu-effects-off-1280.png}: 효과 끔(떨어지는 블록 없음), {@code menu-1920.png},
+ * {@code menu-forfeit-1280.png}: 사람 대 AI 판을 기권하고 돌아온 메뉴(시작 단추 왼쪽에 고른 난이도의 전적, 오른쪽에 알림).</li>
  * <li>{@code settings-<갈래>-<너비>.png}: 조작·감도·화면·효과·소리·AI 속도. 조작은 키를 기다리는 모습, 맞바꾼 알림, 거절 알림,
  * 마우스를 올린 키(×)도 그린다. 효과는 미리 보기의 순간 셋(줄 지우기, 공격 받기, 끔)과 번쩍임 줄이기, 소리는 음소거·심장 소리
  * 끔·장치 없음(파일 없이 실행한 머리말과 함께), AI 속도는 80%.</li>
@@ -44,11 +46,15 @@ import kr.ac.jbnu.se.tetris.settings.UserSettings;
  * <li>{@code palettes.png}: 색 묶음 넷(기본·색약 × 무늬)을 보통 눈과 적색약·녹색약·청색약 흉내로.</li>
  * <li>{@code icons.png}, {@code icon-256.png}: 모든 크기의 아이콘(어두운·밝은 바탕, 작은 것은 확대).</li>
  * </ul>
- * 실행 (PowerShell, {@code gradlew testClasses} 뒤): {@code java -Djava.awt.headless=true -Dtetris.config=off
- * -Dtetris.sound=off -cp "build/classes/java/main;build/classes/java/test;build/resources/main;<jackson·onnxruntime jar>"
- * kr.ac.jbnu.se.tetris.ui.ScreensPreview}. 메뉴 그림에는 jackson 이 필요하다(없으면 건너뛴다). 시계를 멈춰 그리므로 언제나 같은
- * 그림이 나온다. 사용자 설정 폴더는 읽지도 쓰지도 않는다: 설정은 임시 폴더의 저장 파일(끝나면 지운다)과
- * {@link SaveData#inMemory()} 에 둔다. 소리는 장치를 열지 않는 흉내 엔진({@link FakeSounds})이다.
+ * 실행: {@code gradlew screensPreview} (build/screens-prep), 또는 ({@code gradlew testClasses} 뒤) {@code java
+ * "-Djava.awt.headless=true" "-Dtetris.sound=off" "-Dtetris.config=off" "-Dtetris.records=off" -cp
+ * "build/classes/java/main;build/classes/java/test;build/resources/main;<jackson·onnxruntime·junit-platform-launcher jar>"
+ * kr.ac.jbnu.se.tetris.ui.ScreensPreview [폴더]} (Windows 는 경로 구분이 {@code ;}, PowerShell 에서는 {@code -D} 를 따옴표로
+ * 감싼다). 메뉴 그림에는 jackson 이 필요하다(없으면 건너뛴다). 시계를 멈춰 그리므로 언제나 같은 그림이 나온다. 시작할 때
+ * {@code TestSandbox.apply()} 를 불러 IDE 에서 바로 돌려도 창·소리·사용자 설정 폴더·사람 판 기록을 건드리지 않는다(준 값은 덮지
+ * 않는다, 그 클래스 때문에 {@code java} 로 돌릴 때는 junit-platform-launcher jar 가 필요하다). 사용자 설정 폴더는 읽지도 쓰지도
+ * 않는다: 설정은 임시 폴더의 저장 파일(끝나면 지운다)과 {@link SaveData#inMemory()} 에 둔다. 소리는 장치를 열지 않는 흉내
+ * 엔진({@link FakeSounds})이다.
  */
 public final class ScreensPreview {
 
@@ -59,6 +65,7 @@ public final class ScreensPreview {
 	}
 
 	public static void main(String[] args) {
+		kr.ac.jbnu.se.tetris.TestSandbox.apply(); // IDE 에서 바로 돌려도 창·소리·사용자 설정 폴더·사람 판 기록을 건드리지 않게
 		int code = 1;
 		try {
 			run(new File(args.length > 0 ? args[0] : "build/screens-prep"));
@@ -193,7 +200,7 @@ public final class ScreensPreview {
 		data.updateSettings(s -> s.withEffects(UserSettings.DEFAULT_EFFECTS).withCalmFlash(false).withShake(true));
 		now[0] = T0;
 
-		// AI 속도 80%: 난이도마다 블록 하나에 드는 시간이 늘고 처음 값이 아래에 보인다
+		// AI 속도 80%: 난이도마다 블록 하나에 드는 시간이 늘고 기본값(100%)이 아래에 보인다
 		sp.open();
 		sp.show(SettingsPanel.Section.AI);
 		data.updateSettings(s -> s.withAiSpeed(80));
@@ -292,6 +299,13 @@ public final class ScreensPreview {
 			menu.select(MenuPanel.ROW_START, 0);
 			shot(menu, now, 1280, 720, new File(out, "menu-effects-off-1280.png"));
 			data.updateSettings(s -> s.withEffects(UserSettings.DEFAULT_EFFECTS));
+			// 끝나지 않은 사람 대 AI 판을 떠난 뒤 (TetrisApp): 시작 단추 왼쪽에 고른 난이도(중급)의 전적, 오른쪽에 2초 알림
+			int level = catalog.difficulties().get(1).id();
+			data.updateRecords(r -> r.withVersus(level, PlayRecords.Outcome.WIN, 95_000)
+					.withVersus(level, PlayRecords.Outcome.WIN, 81_000).withVersus(level, PlayRecords.Outcome.WIN, 70_000)
+					.withVersus(level, PlayRecords.Outcome.LOSS, 60_000).withVersus(level, PlayRecords.Outcome.LOSS, 40_000));
+			menu.notice(TetrisApp.FORFEIT_RECORDED);
+			shot(menu, now, 1280, 720, new File(out, "menu-forfeit-1280.png"));
 
 			// 모델을 불러오는 중 (게임을 막 켰을 때)
 			MenuPanel loading = links(new MenuPanel(catalog, SaveData.inMemory(), starter()));

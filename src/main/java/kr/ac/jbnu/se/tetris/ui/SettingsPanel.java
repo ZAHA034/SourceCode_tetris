@@ -62,7 +62,7 @@ import kr.ac.jbnu.se.tetris.settings.UserSettings;
  * <ul>
  * <li><b>조작:</b> 동작마다 키 1~3개. 칸을 고르고 Enter(또는 누르기) → 새 키를 누른다. 다른 동작이 쓰던 키면 두 동작의 키를
  * 맞바꾸고 알림을 띄우며 그 줄이 잠깐 반짝인다. 쓸 수 없는 키면 이유 한 줄. Esc 는 기다림을 취소한다. Delete·Backspace(또는
- * 키 위의 ×)로 키를 빼고, 줄 끝의 ↺ 로 그 동작만 처음 키로 돌린다.</li>
+ * 키 위의 ×)로 키를 빼고, 줄 끝의 ↺ 로 그 동작만 기본 키로 돌린다.</li>
  * <li><b>감도:</b> DAS·ARR 막대(기본값 눈금), 누르고 있을 때 블록이 언제 움직이는지 보여 주는 시간 줄.</li>
  * <li><b>화면:</b> 고스트, 색약 색상, 블록 무늬, 전체 화면으로 시작. 오른쪽에 지금 고른 색과 무늬의 미리 보기.</li>
  * <li><b>효과:</b> 효과 세기(끔·약하게·보통·강하게), 화면 흔들림, 번쩍임 줄이기 (runs/quality/SPEC.md V15). 오른쪽에 줄을
@@ -83,7 +83,7 @@ import kr.ac.jbnu.se.tetris.settings.UserSettings;
  * 붙이는 법 (TetrisApp, 10-07): {@code new SettingsPanel(data, onBack, onChanged, Sound::get, catalog.difficulties())} 를 카드로
  * 더하고, 보일 때마다 {@link #open()}, {@link #heldKeys}(그때 눌려 있던 키) 뒤 {@code requestFocusInWindow()}. 창 전체의 전체
  * 화면 키는 {@link #takesKey} 가 true 면 건너뛴다. 움직이는 것(기다림, 알림, 효과 미리 보기)이 있고 화면에 보일 때만 33ms
- * 타이머가 돈다.
+ * 타이머가 돈다. 효과 갈래에서 미리 보기만 움직이는 동안은 그 카드 자리만 다시 그린다({@link #previewArea()}).
  */
 final class SettingsPanel extends JPanel {
 
@@ -105,7 +105,7 @@ final class SettingsPanel extends JPanel {
 		}
 	}
 
-	/** 두 번 눌러야 하는 버튼(모두 처음으로, 키 모두 처음으로)의 확인 시간 (ms). */
+	/** 두 번 눌러야 하는 버튼(모두 기본값으로, 키 모두 기본값으로)의 확인 시간 (ms). */
 	static final int CONFIRM_MS = 2500;
 	/** 알림이 보이는 시간 (ms). 끝의 0.6초에 옅어진다. */
 	static final int MESSAGE_MS = 4000;
@@ -213,6 +213,8 @@ final class SettingsPanel extends JPanel {
 	private int dragValue;
 	private final transient Set<Integer> down = new HashSet<>();
 	private final transient Timer anim;
+	/** 지난 틱에 미리 보기 말고도 움직이는 것이 있었는가 (그것이 끝난 틱에 한 번 더 다 그려 지운다). */
+	private boolean othersMoved;
 
 	/**
 	 * @param data      저장소 (게임 전체에서 하나, 시험과 화면 확인 도구는 {@link SaveData#inMemory()})
@@ -243,7 +245,13 @@ final class SettingsPanel extends JPanel {
 		enableInputMethods(false); // 한/영이 '한'이어도 글자 키가 입력기에 먹히지 않게
 		setFocusTraversalKeysEnabled(false); // Tab 도 키로 받는다
 		anim = new Timer(33, e -> {
-			repaint();
+			boolean others = othersMoving();
+			if (section == Section.EFFECTS && !others && !othersMoved) {
+				repaint(previewArea()); // 미리 보기만 움직인다: 그 자리만 (바탕과 다른 카드는 그대로)
+			} else {
+				repaint();
+			}
+			othersMoved = others;
 			if (!animating() || !isShowing()) { // 메뉴로 돌아가면 멈춘다 (다시 보이면 HierarchyListener 가 돌린다)
 				((Timer) e.getSource()).stop();
 			}
@@ -493,21 +501,21 @@ final class SettingsPanel extends JPanel {
 	}
 
 	private void resetAll() {
-		if (!confirm("resetAll", "한 번 더 누르면 모든 설정을 처음으로 돌려요")) {
+		if (!confirm("resetAll", "한 번 더 누르면 모든 설정을 기본값으로 돌려요")) {
 			return;
 		}
 		UserSettings before = data.settings();
 		change(UserSettings::withDefaultsKeepingMenu);
-		say(before.withDefaultsKeepingMenu().equals(before) ? "이미 처음 설정이에요" : "모든 설정을 처음으로 돌렸어요", Tone.OK);
+		say(before.withDefaultsKeepingMenu().equals(before) ? "이미 기본 설정이에요" : "모든 설정을 기본값으로 돌렸어요", Tone.OK);
 		sfx(Sfx.MENU_SELECT);
 	}
 
 	private void resetKeys() {
-		if (!confirm("keysDefault", "한 번 더 누르면 모든 키를 처음으로 돌려요")) {
+		if (!confirm("keysDefault", "한 번 더 누르면 모든 키를 기본값으로 돌려요")) {
 			return;
 		}
 		change(s -> s.withKeys(KeyBindings.defaults()));
-		say("모든 키를 처음으로 돌렸어요", Tone.OK);
+		say("모든 키를 기본값으로 돌렸어요", Tone.OK);
 		sfx(Sfx.MENU_SELECT);
 	}
 
@@ -525,7 +533,7 @@ final class SettingsPanel extends JPanel {
 			say(other.label() + " 키는 이제 " + after.describe(other), Tone.INFO);
 			flash(other);
 		} else {
-			say(a.label() + " 키를 처음으로 돌렸어요", Tone.OK);
+			say(a.label() + " 키를 기본값으로 돌렸어요", Tone.OK);
 		}
 		sfx(Sfx.MENU_SELECT);
 	}
@@ -1136,7 +1144,7 @@ final class SettingsPanel extends JPanel {
 		if (s.dasMs() != DAS.def() || s.arrMs() != ARR.def()) {
 			add(list, "feelDefault", FEEL_DEFAULT).press = () -> {
 				change(u -> u.withDasMs(DAS.def()).withArrMs(ARR.def()));
-				say("DAS·ARR을 처음 값으로 돌렸어요", Tone.OK);
+				say("DAS·ARR을 기본값으로 돌렸어요", Tone.OK);
 				sfx(Sfx.MENU_SELECT);
 			};
 		}
@@ -1233,7 +1241,7 @@ final class SettingsPanel extends JPanel {
 		if (s.aiSpeed() != AI_SPEED.def()) {
 			add(list, "aiDefault", AI_DEFAULT).press = () -> {
 				change(u -> u.withAiSpeed(AI_SPEED.def()));
-				say("AI 속도를 처음 값으로 돌렸어요", Tone.OK);
+				say("AI 속도를 기본값으로 돌렸어요", Tone.OK);
 				sfx(Sfx.MENU_SELECT);
 			};
 		}
@@ -1242,10 +1250,27 @@ final class SettingsPanel extends JPanel {
 	// ------------------------------------------------------------------ 움직임
 
 	private boolean animating() {
+		return othersMoving() || section == Section.EFFECTS;
+	}
+
+	/** 효과 미리 보기 말고 움직이는 것: 키 기다림, 알림, 맞바꾼 줄의 반짝임, 두 번 눌러야 하는 버튼의 확인. */
+	private boolean othersMoving() {
 		long now = clock.getAsLong();
 		Message m = message;
 		return capturing() || m != null && now - m.at() < MESSAGE_MS || flashAction != null && now - flashAt < FLASH_MS
-				|| armedId != null && now - armedAt < CONFIRM_MS || section == Section.EFFECTS;
+				|| armedId != null && now - armedAt < CONFIRM_MS;
+	}
+
+	/** 효과 갈래에서 미리 보기만 움직이는가 (그러면 다시 그리기 타이머가 미리 보기 자리만 다시 그린다). */
+	boolean previewOnly() {
+		return section == Section.EFFECTS && !othersMoving();
+	}
+
+	/** 효과 미리 보기 카드의 화면 자리 (패널 좌표, 흔들림과 테두리 여유 8 화소). */
+	Rectangle previewArea() {
+		Rectangle r = transform().createTransformedShape(DEMO).getBounds();
+		r.grow(8, 8);
+		return r;
 	}
 
 	/** 움직이는 것(기다림, 알림, 반짝임)이 있는 동안만 다시 그리기 타이머를 돌린다. 창에 보이지 않으면 돌리지 않는다. */
@@ -1267,7 +1292,7 @@ final class SettingsPanel extends JPanel {
 	protected void paintComponent(Graphics graphics) {
 		Graphics2D g = (Graphics2D) graphics.create();
 		Theme.antialias(g);
-		Theme.background(g, getWidth(), getHeight());
+		Theme.backgroundCached(g, getWidth(), getHeight());
 		g.transform(transform());
 		List<Item> items = items();
 		UserSettings s = data.settings();
@@ -1389,7 +1414,7 @@ final class SettingsPanel extends JPanel {
 		resetIcon(g, r.x + 26, r.getCenterY(), 8, armed ? Theme.WARN : Theme.TEXT_DIM);
 		g.setFont(Theme.font(15, true));
 		g.setColor(armed ? Theme.WARN : Theme.TEXT);
-		g.drawString(armed ? "한 번 더" : "모두 처음으로", r.x + 44, (int) r.getCenterY() + 5);
+		g.drawString(armed ? "한 번 더" : "모두 기본값으로", r.x + 44, (int) r.getCenterY() + 5);
 	}
 
 	/** ↺ 모양: 열린 원과 화살촉. */
@@ -1536,7 +1561,7 @@ final class SettingsPanel extends JPanel {
 				paintKeyRow(g, items, keys, actions[row], colX, row, now);
 			}
 		}
-		// 오른쪽 아래: 짧은 안내와 "키 모두 처음으로"
+		// 오른쪽 아래: 짧은 안내와 "키 모두 기본값으로"
 		int bx = RIGHT_X;
 		int by = KEY_NOTE_Y;
 		Theme.card(g, bx, by, 376, KEY_NOTE_H, 16, Theme.withAlpha(Theme.BG_TOP, 150), Theme.withAlpha(Theme.BORDER, 200));
@@ -1557,9 +1582,9 @@ final class SettingsPanel extends JPanel {
 		g.drawString("키 빼기", x2, ty);
 		x2 += g.getFontMetrics().stringWidth("키 빼기") + 22;
 		resetIcon(g, x2 + 7, ty - 5, 6, Theme.TEXT_DIM);
-		g.drawString("처음 키로", x2 + 20, ty);
+		g.drawString("기본 키로", x2 + 20, ty);
 		Item kd = find(items, "keysDefault");
-		paintButton(g, KEYS_DEFAULT, armed("keysDefault") ? "한 번 더 누르면 돌려요" : "키 모두 처음으로", kd != null, focused(kd),
+		paintButton(g, KEYS_DEFAULT, armed("keysDefault") ? "한 번 더 누르면 돌려요" : "키 모두 기본값으로", kd != null, focused(kd),
 				hovered(kd), armed("keysDefault"), true);
 		g.setFont(Theme.font(12, false));
 		g.setColor(Theme.LABEL);
@@ -1674,7 +1699,7 @@ final class SettingsPanel extends JPanel {
 		g.setStroke(old);
 	}
 
-	/** 작은 알약 버튼. 쓸 수 없으면(이미 처음 값 등) 옅게만 그린다. */
+	/** 작은 알약 버튼. 쓸 수 없으면(이미 기본값 등) 옅게만 그린다. */
 	private static void paintButton(Graphics2D g, Rectangle r, String text, boolean enabled, boolean focused,
 			boolean hovered, boolean armed, boolean icon) {
 		Color border = armed ? Theme.WARN : hovered ? Theme.TEXT_FAINT : Theme.BORDER;
@@ -1736,7 +1761,7 @@ final class SettingsPanel extends JPanel {
 		g.drawString(KeyNames.phrase(s.keys().keys(KeyAction.MOVE_RIGHT).get(0)) + "를 누르고 있으면", IN_X, 498);
 		paintTimeline(g, das, arr, IN_X, 540, IN_W);
 		Item def = find(items, "feelDefault");
-		paintButton(g, FEEL_DEFAULT, "처음 값으로", def != null, focused(def), hovered(def), false, true);
+		paintButton(g, FEEL_DEFAULT, "기본값으로", def != null, focused(def), hovered(def), false, true);
 	}
 
 	/** 끄는 중이면 끄는 값, 아니면 저장된 값. */
@@ -2064,7 +2089,7 @@ final class SettingsPanel extends JPanel {
 			g.setColor(sel ? Color.WHITE : segHover ? Theme.TEXT : Theme.TEXT_DIM);
 			Theme.centered(g, EFFECT_NAMES[i], sg.getCenterX(), sg.y + 19);
 		}
-		paintToggle(g, find(items, "shake"), "화면 흔들림", "큰 공격을 받으면 보드가 흔들려요", s.shake());
+		paintToggle(g, find(items, "shake"), "화면 흔들림", "큰 줄 지우기·큰 공격·하드드롭 때 보드가 흔들려요", s.shake());
 		paintToggle(g, find(items, "calmFlash"), "번쩍임 줄이기", "번쩍이는 효과를 약하게 해요", s.calmFlash());
 		SettingsDemo.paint(g, DEMO, s, now);
 		g.setFont(Theme.font(13, false));
@@ -2077,19 +2102,19 @@ final class SettingsPanel extends JPanel {
 	private void paintAi(Graphics2D g, List<Item> items, UserSettings s) {
 		Item it = find(items, "aiSpeed");
 		int v = valueOf(it, s);
-		String what = v == AI_SPEED.def() ? "100%는 난이도 그대로예요"
+		String what = v == AI_SPEED.def() ? "100%가 기본 속도예요"
 				: v < AI_SPEED.def() ? "AI가 블록마다 더 오래 생각해요" : "AI가 블록마다 덜 생각하고 빨리 둬요";
 		paintSlider(g, it, "AI 속도", null, v, what + " · 메뉴의 사람 대 AI 카드에서도 바꿀 수 있어요", false);
 		if (!levels.isEmpty()) {
 			paintLevels(g, IN_X, 382, IN_W, 166, v);
 		}
 		Item def = find(items, "aiDefault");
-		paintButton(g, AI_DEFAULT, "처음 값으로", def != null, focused(def), hovered(def), false, true);
+		paintButton(g, AI_DEFAULT, "기본값으로", def != null, focused(def), hovered(def), false, true);
 	}
 
 	/**
 	 * 난이도마다 AI 가 블록 하나를 두는 데 드는 시간 (생각 시간 + 조작 6번, PLAN 7장의 어림). 지금 AI 속도의 값을 크게, 100% 와
-	 * 다르면 처음 값을 작게 쓰고, 막대는 초당 블록 수(가장 빠른 단계의 150% 를 끝으로)다.
+	 * 다르면 기본값(100%)을 작게 쓰고, 막대는 초당 블록 수(가장 빠른 단계의 150% 를 끝으로)다.
 	 */
 	private void paintLevels(Graphics2D g, int x, int y, int w, int h, int speed) {
 		Theme.card(g, x, y, w, h, 18, Theme.withAlpha(Theme.BG_TOP, 150), Theme.withAlpha(Theme.BORDER, 200));
@@ -2133,7 +2158,7 @@ final class SettingsPanel extends JPanel {
 			if (speed != AI_SPEED.def()) {
 				g.setFont(Theme.font(12, false));
 				g.setColor(Theme.LABEL);
-				Theme.centered(g, "처음 " + seconds(base) + "초", cx, y + 146);
+				Theme.centered(g, "기본 " + seconds(base) + "초", cx, y + 146);
 			}
 		}
 	}

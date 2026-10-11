@@ -6,9 +6,12 @@ import java.awt.Component;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GraphicsConfiguration;
+import java.awt.Image;
 import java.awt.Point;
+import java.awt.Transparency;
 import java.awt.event.MouseAdapter;
 import java.awt.image.BufferedImage;
+import java.awt.image.VolatileImage;
 import java.util.function.LongSupplier;
 
 import javax.swing.JComponent;
@@ -19,8 +22,10 @@ import javax.swing.Timer;
  * 메뉴 ↔ 판 사이의 화면 바꾸기 (runs/quality/SPEC.md V11). 창의 유리판(glass pane)에 검은 막을 그리므로 화면(패널)은 아무것도
  * 몰라도 된다.
  * <ol>
- * <li>{@link #OUT_MS} 동안 떠나는 화면을 검게 덮는다({@link Motion#exit}, bezier(0.3, 0, 1, 1)). 이때 떠나는 화면은 바꾸기를
- * 시작한 순간의 그림(snapshot)으로 그린다: 판을 떠날 때 창이 판을 바로 멈춰도(기권·기록) 멈춘 그림이 그대로 어두워진다.</li>
+ * <li>{@link #OUT_MS} 동안 떠나는 화면을 검게 덮는다({@link Motion#exit}, bezier(0.3, 0, 1, 1)). 판을 떠날 때는 떠나는 화면을
+ * 바꾸기를 시작한 순간의 그림(snapshot)으로 그린다: 창이 판을 바로 멈춰도(기권·기록) 멈춘 그림이 그대로 어두워진다. 그림은 화면과 같은
+ * 가속 그림(VolatileImage)에 뜨고, 그림이 화면을 다 덮는 동안은 유리판을 불투명하게 해 아래 화면을 다시 그리지 않는다. 메뉴에서 판으로
+ * 갈 때는 그림을 뜨지 않고 살아 있는 메뉴 위에 막만 칠한다({@link #run(Component, boolean, Runnable)}).</li>
  * <li>다 덮이면 할 일(카드 바꾸기, 판 시작)을 한다.</li>
  * <li>{@link #IN_MS} 동안 새 화면 위의 막을 걷는다({@link Motion#enter}, easeOutQuint).</li>
  * </ol>
@@ -52,7 +57,9 @@ final class AppFade extends JComponent {
 	private double inFrom = 1;
 	private transient Runnable pending;
 	private transient Component source;
-	private transient BufferedImage snapshot;
+	/** 떠나는 화면의 그림 (가속 그림, 또는 창에 붙지 않았으면 보통 그림), 그림을 뜨지 않으면 null. */
+	private transient Image snapshot;
+	/** 보통 그림의 화면 배율 (가속 그림은 스스로 배율을 안다: 1). */
 	private double snapshotScale = 1;
 
 	AppFade() {
@@ -69,13 +76,24 @@ final class AppFade extends JComponent {
 	}
 
 	/**
+	 * {@code content} 를 지금 모습의 그림으로 어둡게 덮은 뒤 {@code then} 을 하고 다시 밝아진다 (판을 떠날 때:
+	 * {@code run(content, true, then)}).
+	 */
+	boolean run(Component content, Runnable then) {
+		return run(content, true, then);
+	}
+
+	/**
 	 * {@code content} 를 어둡게 덮은 뒤 {@code then} 을 하고 다시 밝아진다. 화면 스레드에서 부른다. {@code content} 의 크기가 0 이면
 	 * 기다리지 않고 바로 한다. 창에 붙은 유리판이면 15ms 타이머가 {@link #tick()} 을 부르고, 창에 붙지 않았으면(시험) 부르는 쪽이
 	 * 직접 부른다.
 	 *
+	 * @param freeze 떠나는 화면을 지금 모습의 그림으로 어둡게 할지. 판을 떠날 때는 창이 판을 바로 멈추므로 true. 메뉴에서 판으로 갈
+	 *               때는 어두워지는 0.12초 동안 메뉴가 바뀌지 않으므로 false: 그림을 뜨지 않고(그 시간과 메모리 없이) 살아 있는 화면
+	 *               위에 막만 칠한다
 	 * @return 바꾸기를 시작했으면(또는 바로 했으면) true. 이미 어두워지는 중이라 무시했으면 false
 	 */
-	boolean run(Component content, Runnable then) {
+	boolean run(Component content, boolean freeze, Runnable then) {
 		if (phase == Phase.OUT) {
 			return false;
 		}
@@ -91,10 +109,11 @@ final class AppFade extends JComponent {
 			return true;
 		}
 		source = content;
-		snapshot = capture(content);
+		snapshot = freeze ? capture(content) : null;
 		pending = then;
 		phase = Phase.OUT;
 		startedAt = now();
+		setOpaque(snapshot != null); // 그림이 다 덮는 동안은 아래 화면을 다시 그리지 않는다 (불투명한 유리판)
 		setVisible(true);
 		repaint();
 		if (isDisplayable() && !timer.isRunning()) {
@@ -142,8 +161,9 @@ final class AppFade extends JComponent {
 		if (phase == Phase.OUT && elapsed >= OUT_MS) {
 			Runnable then = pending;
 			pending = null;
-			snapshot = null;
+			release();
 			source = null;
+			setOpaque(false); // 밝아지는 동안은 새 화면이 비쳐야 한다
 			phase = Phase.IN;
 			inFrom = 1;
 			startedAt = now();
@@ -162,6 +182,19 @@ final class AppFade extends JComponent {
 		return clock.getAsLong();
 	}
 
+	/** 떠나는 화면의 그림을 버린다 (가속 그림이면 화면 메모리도 바로 돌려준다). */
+	private void release() {
+		if (snapshot instanceof VolatileImage vi) {
+			vi.flush();
+		}
+		snapshot = null;
+	}
+
+	/** 그림이 화면을 다 덮어 유리판이 불투명한가 (어두워지는 동안, 그림을 떴을 때). */
+	boolean frozen() {
+		return phase == Phase.OUT && snapshot != null;
+	}
+
 	/** 밝아지는 동안과 쉬는 동안에는 마우스가 지나가게 한다 (아래 화면이 받는다). */
 	@Override
 	public boolean contains(int x, int y) {
@@ -175,9 +208,16 @@ final class AppFade extends JComponent {
 		}
 		Graphics2D g = (Graphics2D) graphics.create();
 		if (phase == Phase.OUT && snapshot != null && source != null) {
-			Point at = SwingUtilities.convertPoint(source, 0, 0, this);
-			g.drawImage(snapshot, at.x, at.y, (int) Math.round(snapshot.getWidth() / snapshotScale),
-					(int) Math.round(snapshot.getHeight() / snapshotScale), null);
+			if (isOpaque()) { // 그림 밖(메뉴 막대 자리 등)과 잃어버린 그림 자리는 검게
+				g.setColor(Color.BLACK);
+				g.fillRect(0, 0, getWidth(), getHeight());
+			}
+			boolean lost = snapshot instanceof VolatileImage vi && vi.contentsLost();
+			if (!lost) {
+				Point at = SwingUtilities.convertPoint(source, 0, 0, this);
+				g.drawImage(snapshot, at.x, at.y, (int) Math.round(snapshot.getWidth(null) / snapshotScale),
+						(int) Math.round(snapshot.getHeight(null) / snapshotScale), null);
+			}
 		}
 		float a = (float) Motion.clamp01(veil());
 		if (a > 0) {
@@ -188,8 +228,45 @@ final class AppFade extends JComponent {
 		g.dispose();
 	}
 
-	/** {@code c} 를 지금 모습 그대로 그림으로 뜬다 (화면 배율만큼 크게: 125%·150% 화면에서도 흐리지 않게). */
-	private BufferedImage capture(Component c) {
+	/**
+	 * {@code c} 를 지금 모습 그대로 그림으로 뜬다. 창에 붙어 있으면 화면과 같은 가속 그림(VolatileImage, 화면 배율도 스스로 안다)에
+	 * 그린다: 보통 그림에 소프트웨어로 그리는 것보다 몇 배 빠르고 자바 힙을 쓰지 않는다. 그리는 사이에 그림을 잃으면 한 번 더 그리고, 또
+	 * 잃거나 가속 그림을 못 만들면 보통 그림에 그린다.
+	 */
+	private Image capture(Component c) {
+		GraphicsConfiguration gc = c.getGraphicsConfiguration();
+		if (gc != null) {
+			try {
+				VolatileImage vi = gc.createCompatibleVolatileImage(c.getWidth(), c.getHeight(), Transparency.OPAQUE);
+				for (int attempt = 0; attempt < 2 && vi != null; attempt++) {
+					if (vi.validate(gc) == VolatileImage.IMAGE_INCOMPATIBLE) {
+						vi.flush();
+						vi = gc.createCompatibleVolatileImage(c.getWidth(), c.getHeight(), Transparency.OPAQUE);
+						continue;
+					}
+					Graphics2D g = vi.createGraphics();
+					try {
+						c.paint(g);
+					} finally {
+						g.dispose();
+					}
+					if (!vi.contentsLost()) {
+						snapshotScale = 1;
+						return vi;
+					}
+				}
+				if (vi != null) {
+					vi.flush();
+				}
+			} catch (RuntimeException e) {
+				// 가속 그림을 못 쓰면 아래의 보통 그림
+			}
+		}
+		return captureSoftware(c);
+	}
+
+	/** 보통 그림으로 뜬다 (화면 배율만큼 크게: 125%·150% 화면에서도 흐리지 않게). 창에 붙지 않은 화면(시험)도. */
+	private BufferedImage captureSoftware(Component c) {
 		double scale = 1;
 		GraphicsConfiguration gc = c.getGraphicsConfiguration();
 		if (gc != null) {

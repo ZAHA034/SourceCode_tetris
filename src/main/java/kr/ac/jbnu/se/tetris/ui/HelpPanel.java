@@ -1,5 +1,6 @@
 package kr.ac.jbnu.se.tetris.ui;
 
+import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Cursor;
 import java.awt.Dimension;
@@ -7,6 +8,7 @@ import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
+import java.awt.Stroke;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.KeyAdapter;
@@ -14,6 +16,7 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.geom.AffineTransform;
+import java.awt.geom.Line2D;
 import java.awt.geom.NoninvertibleTransformException;
 import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
@@ -40,10 +43,13 @@ import kr.ac.jbnu.se.tetris.settings.UserSettings;
 /**
  * 도움말 화면 한 장. 메뉴와 같은 모양(1280 × 720 가상 화면, 둥근 카드, 키 모양)을 직접 그린다.
  * <ul>
- * <li><b>조작:</b> 지금 묶인 키 ({@code settings} 가 주는 설정의 키, 바꾸면 다음에 열 때 바로 보인다).</li>
+ * <li><b>조작:</b> 지금 묶인 키 ({@code settings} 가 주는 설정의 키, 바꾸면 다음에 열 때 바로 보인다). 아래에 AI 속도·페르소나는
+ * 메뉴에서 고르고 "기준 AI" 가 무엇인지 한 줄({@link #CONTROLS_NOTE}).</li>
  * <li><b>공격:</b> 지운 줄 수와 T-spin 에 따른 공격, B2B·퍼펙트 클리어·콤보 보너스. 숫자는 규칙 엔진({@link Attack})에서
  * 읽으므로 규칙(docs/RULES.md 9장)이 바뀌어도 따라간다.</li>
- * <li><b>방해 줄과 상쇄</b>, <b>예측 승률</b>(무엇을 뜻하는지), <b>모래 모드</b> 규칙 한 줄.</li>
+ * <li><b>방해 줄과 상쇄</b>, <b>예측 승률</b>(무엇을 뜻하는지), <b>모래 모드</b> 규칙과 끝나는 조건({@link #SAND_LINES}, 메뉴·판
+ * 옆 목표 카드와 같은 말).</li>
+ * <li>제목 아래 한 줄({@link #SUBTITLE}): 사람 대 AI 는 Esc 를 두 번 누르면 기권(패배)이고, 같은 판 다시는 같은 블록 순서다.</li>
  * <li>맨 아래 출처 한 줄({@link #CREDITS}, runs/quality/SPEC.md V15): 함께 배포하는 효과음(Kenney, CC0)과 글꼴(Pretendard,
  * Barlow Condensed, OFL). 자세한 것은 저장소의 CREDITS.md.</li>
  * </ul>
@@ -77,6 +83,16 @@ final class HelpPanel extends JPanel {
 			KeyAction.HARD_DROP, KeyAction.ROTATE_CW, KeyAction.ROTATE_CCW, KeyAction.HOLD };
 	private static final KeyAction[] SCREEN_ACTIONS = { KeyAction.PAUSE, KeyAction.MENU, KeyAction.RETRY,
 			KeyAction.FULLSCREEN };
+
+	/** 제목 아래 한 줄: 조작 표의 "메뉴·기권" 이 한 번에 기권하는지 알 수 없어서, 기권 규칙과 "같은 판 다시" 를 짧게. */
+	static final String SUBTITLE = "사람 대 AI는 Esc를 두 번 누르면 기권(패배)이에요 · 같은 판 다시는 같은 블록 순서로 한 판 더";
+
+	/** 조작 카드 맨 아래 한 줄: 도움말에 없던 AI 속도·페르소나와 메뉴 상태 "기준 AI로 대신해요" 의 기준 AI. */
+	static final String CONTROLS_NOTE = "AI 속도·페르소나는 메뉴에서 · 기준 AI = 학습 없이 규칙으로 두는 AI";
+
+	/** 모래 모드 카드의 줄: 부서짐, 지우기(sand-0.3, 판 옆 목표 카드와 같은 말), 끝나는 조건(판의 점선). */
+	static final String[] SAND_LINES = { "블록이 모래로 부서져요", "같은 색 모래로 양쪽 벽을", "두툼하게 이으면 사라져요",
+			"점선 위까지 쌓이면 끝나요" };
 
 	/** 맨 아래 출처 한 줄 (SPEC V15, 자세한 것은 저장소의 CREDITS.md). */
 	static final String CREDITS = "효과음 일부: Kenney (CC0) · 글꼴: Pretendard, Barlow Condensed (OFL) · 자세한 출처: CREDITS.md";
@@ -263,11 +279,11 @@ final class HelpPanel extends JPanel {
 	protected void paintComponent(Graphics graphics) {
 		Graphics2D g = (Graphics2D) graphics.create();
 		Theme.antialias(g);
-		Theme.background(g, getWidth(), getHeight());
+		Theme.backgroundCached(g, getWidth(), getHeight());
 		g.transform(transform());
 		UserSettings s = settings.get();
 		ColorPalettes.Look look = ColorPalettes.look(s);
-		SettingsPanel.paintHeader(g, "도움말", "한 판에 필요한 것만 짧게 모았어요");
+		SettingsPanel.paintHeader(g, "도움말", SUBTITLE);
 		SettingsPanel.paintBack(g, BACK, false, hoverBack);
 		paintControls(g, s.keys(), LEFT, TOP_Y, CELL_W, TOP_H);
 		int attackX = LEFT + CELL_W + GAP;
@@ -298,7 +314,7 @@ final class HelpPanel extends JPanel {
 
 	/**
 	 * 조작 카드: 동작 이름 바로 옆의 고정 열에 키 모양을 왼쪽부터 놓는다(줄을 따라 읽기 쉽게). 키 이름이 길어 넘치면 글자를
-	 * 줄여 카드 안에 맞춘다.
+	 * 줄여 카드 안에 맞춘다. 맨 아래에 {@link #CONTROLS_NOTE} 한 줄.
 	 */
 	private static void paintControls(Graphics2D g, KeyBindings k, int x, int y, int w, int h) {
 		card(g, x, y, w, h, "조작", "설정에서 바꿀 수 있어요");
@@ -311,7 +327,7 @@ final class HelpPanel extends JPanel {
 		int keyX = x + 24 + labelW + 22;
 		int keyRight = x + w - 24;
 		int ry = y + 68;
-		int step = 25;
+		int step = 24;
 		for (int i = 0; i < PIECE_ACTIONS.length + SCREEN_ACTIONS.length; i++) {
 			if (i == PIECE_ACTIONS.length) { // 블록 조작과 화면 조작 사이
 				g.setColor(Theme.withAlpha(Theme.BORDER, 255));
@@ -325,6 +341,9 @@ final class HelpPanel extends JPanel {
 			paintKeyCaps(g, k.keys(a), keyX, ry, keyRight - keyX);
 			ry += step;
 		}
+		g.setFont(Theme.font(12, false));
+		g.setColor(Theme.LABEL);
+		g.drawString(CONTROLS_NOTE, x + 24, y + 340);
 	}
 
 	/** 키 모양을 {@code x} 부터 왼쪽 맞춤으로 늘어놓는다. {@code maxW} 를 넘으면 글자를 줄인다(9pt 까지). */
@@ -512,9 +531,8 @@ final class HelpPanel extends JPanel {
 	}
 
 	private static void paintSand(Graphics2D g, ColorPalettes.Look look, int x, int y, int w, int h) {
-		infoCard(g, x, y, w, h, "모래 모드", new String[] { "블록이 모래로 부서져요", "같은 색 모래가 왼쪽 벽부터",
-				"오른쪽 벽까지 이어지면 사라져요" });
-		// 그림: 쌓인 모래 가운데 왼쪽 벽에서 오른쪽 벽까지 이어진 노란 띠 (곧 사라진다)
+		infoCard(g, x, y, w, h, "모래 모드", SAND_LINES);
+		// 그림: 쌓인 모래 가운데 왼쪽 벽에서 오른쪽 벽까지 이어진 두툼한 노란 띠 (그림 행 4개, 곧 사라진다)
 		int bx = x + 22;
 		int by = y + 28;
 		int gs = 4;
@@ -529,7 +547,7 @@ final class HelpPanel extends JPanel {
 				}
 				int wave = (int) Math.round(1.2 * Math.sin(c * 0.6));
 				SandColor col;
-				if (r >= 10 + wave && r <= 12 + wave) {
+				if (r >= 10 + wave && r <= 13 + wave) {
 					col = SandColor.YELLOW;
 				} else if (r < 10 + wave) {
 					col = c < 9 ? SandColor.RED : SandColor.BLUE;
@@ -543,5 +561,11 @@ final class HelpPanel extends JPanel {
 				g.fillRect(bx + c * gs, by + r * gs, gs, gs);
 			}
 		}
+		// 넘침 선 (판의 점선과 같은 모양): 모래가 이 위까지 쌓이면 끝난다
+		Stroke old = g.getStroke();
+		g.setStroke(new BasicStroke(1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f, new float[] { 4f, 3f }, 0f));
+		g.setColor(Theme.withAlpha(Theme.LABEL, 190));
+		g.draw(new Line2D.Double(bx, by + 2.5 * gs, bx + cols * gs, by + 2.5 * gs));
+		g.setStroke(old);
 	}
 }

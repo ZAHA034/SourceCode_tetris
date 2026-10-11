@@ -111,9 +111,9 @@ public final class Situation {
 		return hold != null ? hold : preview.get(0);
 	}
 
-	/** 이 판의 엔진 판 (알갱이만 옮기고, 물리 난수는 {@code seed}). */
+	/** 이 판의 엔진 판 (알갱이만 옮기고, 지우기 문턱은 게임 규칙, 물리 난수는 {@code seed}). */
 	SandField field(long seed) {
-		SandField f = new SandField(SandRules.WIDTH, SandRules.HEIGHT, new SplitMix64(seed));
+		SandField f = SandField.standard(new SplitMix64(seed));
 		for (int y = 0; y < SandRules.HEIGHT; y++) {
 			for (int x = 0; x < SandRules.WIDTH; x++) {
 				short v = grains[y * SandRules.WIDTH + x];

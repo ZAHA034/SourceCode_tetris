@@ -110,6 +110,18 @@ public interface SandView {
 	int settledTop();
 
 	/**
+	 * 얇은 띠의 알갱이 수: 양쪽 벽을 이었지만 알갱이가 지우기 문턱({@link SandRules#MIN_CLEAR_GRAINS})보다 적어 지워지지 않고
+	 * 남은 같은 색 덩어리들(sand-0.3). 없으면 0. 화면이 "이어졌지만 아직 얇다" 를 살짝 표시할 때 쓴다.
+	 */
+	int thinGrains();
+
+	/**
+	 * 얇은 띠의 알갱이 자리({@code 행 × WIDTH + 열}, 덩어리 차례)를 {@code dst} 앞에서부터 {@link #thinGrains()} 개 쓴다.
+	 * {@code dst} 는 그만큼 길어야 한다({@code WIDTH × HEIGHT} 면 언제나 된다).
+	 */
+	void copyThin(int[] dst);
+
+	/**
 	 * 다음 블록이 스폰 자리의 모래가 비켜나기를 기다리는 중인가. 이때는 블록이 없고 조작은 버려진다. 화면은
 	 * {@link #current()} 를 스폰 자리에 흐리게 보여 줄 수 있다.
 	 */

@@ -200,18 +200,39 @@ class ConfigTest(unittest.TestCase):
         old = {k: v for k, v in base.items() if k not in ("replicas", "n_neutral", "center_style")}  # p04 의 config.json
         self.assertEqual(len(pl.personas_from_config(old)), 12)
 
-    @unittest.skipUnless((ROOT / "runs" / "p05-design" / "configs" / "p05a.json").exists(), "runs/p05-design 가 없음")
     def test_p05_config_files(self) -> None:
-        # 파일럿 설정 두 개: 쓰지 않는 키는 설명(_note)뿐이고, 둘은 온도만 다르다
+        # 파일럿 설정 두 개: 쓰지 않는 키는 설명(_note)뿐이고, 둘은 온도만 다르다.
+        # 규칙 파일이 가리키는 runs/p05-design/configs 가 없으면(새로 받은 저장소) python/configs 의 사본을 읽는다
+        spec = json.loads((ROOT / select.DEFAULT_SPEC).read_text(encoding="utf-8"))
         cfgs = {}
         for name in ("p05a", "p05b"):
-            raw = json.loads((ROOT / "runs" / "p05-design" / "configs" / f"{name}.json").read_text(encoding="utf-8"))
+            raw = json.loads((ROOT / select.config_path(spec["pilots"][name]["config"])).read_text(encoding="utf-8"))
             cfgs[name], ignored = pl.merge_config(pl.default_config(), raw)
             self.assertEqual(ignored, ["_note"])
             ps = pl.personas_from_config(cfgs[name])
             self.assertEqual([p.label for p in ps], [*pl.ARCHETYPE_NAMES] * 2 + [pl.NEUTRAL] * 2)
         self.assertEqual((cfgs["p05a"]["temperature"], cfgs["p05b"]["temperature"]), (0.3, 0.2))
         self.assertEqual({k for k in cfgs["p05a"] if cfgs["p05a"][k] != cfgs["p05b"][k]}, {"temperature"})
+
+    def test_p05_config_copies(self) -> None:
+        # runs/ 에 원본이 있으면 그것을, 없으면 python/configs 의 같은 이름 사본을, 둘 다 없으면 받은 경로를 그대로 쓴다
+        rel = "runs/p05-design/configs/p05a.json"
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self.assertEqual(select.config_path(rel, root), rel)
+            (root / "python" / "configs").mkdir(parents=True)
+            (root / "python" / "configs" / "p05a.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(select.config_path(rel, root), "python/configs/p05a.json")
+            (root / "runs" / "p05-design" / "configs").mkdir(parents=True)
+            (root / "runs" / "p05-design" / "configs" / "p05a.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(select.config_path(rel, root), rel)
+        # 사본(파일럿 둘과 FiLM 비상안)은 원본과 같은 바이트다. 원본은 runs/ 가 있는 PC 에서만 견준다
+        for name in ("p05a", "p05b", "p05f"):
+            copied = ROOT / "python" / "configs" / f"{name}.json"
+            self.assertTrue(copied.exists(), name)
+            original = ROOT / "runs" / "p05-design" / "configs" / f"{name}.json"
+            if original.exists():
+                self.assertEqual(copied.read_bytes(), original.read_bytes(), name)
 
     def test_learning_rate_schedule(self) -> None:
         # 1e-4 에서 2e-5 까지 20 세대: 세대 1 = 1e-4, 세대 11 = 중간 6e-5, 세대 21 부터 2e-5

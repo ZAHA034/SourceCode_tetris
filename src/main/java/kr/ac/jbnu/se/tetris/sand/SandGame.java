@@ -96,9 +96,11 @@ public final class SandGame implements SandView {
 
 	/**
 	 * 처음 판을 정해 시작한다 (시험, 화면 확인 도구, 연습 판). 시작할 때 지우기와 넘침을 한 번 검사하므로, 이미 좌우를 잇는
-	 * 덩어리는 곧바로 반짝이고 보이는 판 위에 정착한 알갱이가 있으면 바로 끝난 판이다.
+	 * 덩어리(알갱이 {@link SandRules#MIN_CLEAR_GRAINS} 이상)는 곧바로 반짝이고 보이는 판 위에 정착한 알갱이가 있으면 바로 끝난
+	 * 판이다.
 	 *
-	 * @param initial 처음 판 ({@link SandRules#WIDTH} × {@link SandRules#HEIGHT}). 알갱이만 옮긴다(난수 상태는 시드로 정한다)
+	 * @param initial 처음 판 ({@link SandRules#WIDTH} × {@link SandRules#HEIGHT}). 알갱이만 옮긴다(난수 상태는 시드로, 지우기
+	 *                문턱은 규칙으로 정한다)
 	 */
 	public static SandGame fromField(long seed, int startLevel, long best, SandField initial) {
 		return new SandGame(seed, startLevel, best, Objects.requireNonNull(initial, "initial"), -1);
@@ -111,8 +113,19 @@ public final class SandGame implements SandView {
 	 * @param gravity 0 이상이면 단계표 대신 이 중력 g 를 쓴다 (0 = 중력 없음). 음수면 단계표
 	 */
 	SandGame(long seed, int startLevel, long best, SandField initial, int gravity) {
+		this(seed, startLevel, best, initial, gravity, SandRules.MIN_CLEAR_GRAINS);
+	}
+
+	/**
+	 * 시험용: 지우기 문턱까지 정한다. 0 이면 지난 규칙(sand-0.2)처럼 양쪽 벽을 이은 덩어리를 크기와 상관없이 지운다(같은 판을 두
+	 * 규칙으로 견줄 때).
+	 *
+	 * @param minClear 지우는 덩어리의 최소 알갱이 수 (0 이상)
+	 */
+	SandGame(long seed, int startLevel, long best, SandField initial, int gravity, int minClear) {
 		this.seed = seed;
-		this.field = SandField.standard(seed);
+		this.field = new SandField(SandRules.WIDTH, SandRules.HEIGHT, SplitMix64.stream(seed, SandRules.STREAM_PHYSICS),
+				minClear);
 		this.queue = new PieceQueue(seed);
 		this.noiseBase = SplitMix64.stream(seed, SandRules.STREAM_SHADES).next();
 		this.savedBest = Math.max(0, best);
@@ -413,7 +426,10 @@ public final class SandGame implements SandView {
 		return obstacle;
 	}
 
-	/** 좌우 벽을 잇는 덩어리를 찾아 반짝이게 하고 점수를 준다. 콤보 시간 안이면 배율이 한 단계 오른다. */
+	/**
+	 * 좌우 벽을 잇는 덩어리 가운데 지우기 문턱({@link SandRules#MIN_CLEAR_GRAINS}) 이상인 것을 찾아 반짝이게 하고 점수를 준다.
+	 * 콤보 시간 안이면 배율이 한 단계 오른다. 문턱보다 작은 덩어리는 남고 얇은 띠로 적힌다({@link #thinGrains()}).
+	 */
 	private void checkClears() {
 		int[] marked = field.markSpans();
 		if (marked.length == 0) {
@@ -635,6 +651,16 @@ public final class SandGame implements SandView {
 	@Override
 	public int settledTop() {
 		return field.settledTop();
+	}
+
+	@Override
+	public int thinGrains() {
+		return field.thinCount();
+	}
+
+	@Override
+	public void copyThin(int[] dst) {
+		field.copyThin(dst);
 	}
 
 	/** 게임 시드 (결과 화면에 보여 준다). */

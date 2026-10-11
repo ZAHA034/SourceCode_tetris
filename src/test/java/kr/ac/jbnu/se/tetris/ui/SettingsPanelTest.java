@@ -350,7 +350,7 @@ class SettingsPanelTest {
 		assertEquals(SettingsPanel.Section.CONTROLS, f.panel.section());
 		f.tap(KeyEvent.VK_RIGHT, 3);
 		f.tap(KeyEvent.VK_UP);
-		assertEquals("resetAll", f.panel.focusId(), "오른쪽 카드 위는 모두 처음으로");
+		assertEquals("resetAll", f.panel.focusId(), "오른쪽 카드 위는 모두 기본값으로");
 		f.tap(KeyEvent.VK_DOWN);
 		assertEquals("tab:EFFECTS", f.panel.focusId(), "위 버튼에서 내려오면 지금 갈래의 카드");
 		f.tap(KeyEvent.VK_LEFT, 3);
@@ -541,10 +541,27 @@ class SettingsPanelTest {
 		assertTrue(f.panel.focus("resetAll"));
 		f.tap(KeyEvent.VK_ENTER);
 		assertFalse(f.settings().ghost(), "한 번은 묻기만 한다");
-		assertEquals("한 번 더 누르면 모든 설정을 처음으로 돌려요", f.panel.messageText());
+		assertEquals("한 번 더 누르면 모든 설정을 기본값으로 돌려요", f.panel.messageText());
 		f.tap(KeyEvent.VK_ENTER);
 		assertEquals(UserSettings.defaults().withMenu(menu), f.settings());
 		assertEquals(UserSettings.DEFAULT_VOLUME / 100.0, f.sound.volume(), 1e-9, "소리 크기도 엔진에 넘긴다");
+	}
+
+	@Test
+	void onTheEffectsTabOnlyThePreviewIsRedrawnWhileNothingElseMoves() {
+		Fixture f = new Fixture();
+		assertFalse(f.panel.previewOnly(), "조작 갈래에는 미리 보기가 없다");
+		f.panel.show(SettingsPanel.Section.EFFECTS);
+		assertTrue(f.panel.previewOnly());
+		assertEquals(new java.awt.Rectangle(666, 242, 374, 292), f.panel.previewArea(), "미리 보기 카드 + 여유 8 화소");
+		f.panel.setSize(1920, 1080);
+		assertEquals(new java.awt.Rectangle(1003, 367, 553, 430), f.panel.previewArea(), "창 배율을 따른다");
+		f.panel.setSize(1280, 720);
+		assertTrue(f.panel.focus("resetAll"));
+		f.tap(KeyEvent.VK_ENTER); // 확인을 묻는 알림이 뜬다: 화면 전체를 다시 그린다
+		assertFalse(f.panel.previewOnly());
+		f.now[0] += SettingsPanel.MESSAGE_MS;
+		assertTrue(f.panel.previewOnly(), "알림이 사라지면 다시 미리 보기만");
 	}
 
 	@Test

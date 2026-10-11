@@ -37,6 +37,8 @@ public final class SandSnapshot implements SandView {
 	private int spawns;
 	private int surfaceRow;
 	private int settledTop;
+	private int[] thin = new int[0];
+	private int thinGrains;
 
 	/** 다른 창(보통 살아 있는 게임)의 지금 상태를 옮긴다. */
 	void fill(SandView v) {
@@ -69,6 +71,11 @@ public final class SandSnapshot implements SandView {
 		spawns = v.spawns();
 		surfaceRow = v.surfaceRow();
 		settledTop = v.settledTop();
+		thinGrains = v.thinGrains();
+		if (thin.length < thinGrains) {
+			thin = new int[Math.max(thinGrains, 2 * thin.length)];
+		}
+		v.copyThin(thin);
 	}
 
 	@Override
@@ -211,5 +218,15 @@ public final class SandSnapshot implements SandView {
 	@Override
 	public int settledTop() {
 		return settledTop;
+	}
+
+	@Override
+	public int thinGrains() {
+		return thinGrains;
+	}
+
+	@Override
+	public void copyThin(int[] dst) {
+		System.arraycopy(thin, 0, dst, 0, thinGrains);
 	}
 }

@@ -142,14 +142,14 @@ final class BattleOverlay {
 	// ------------------------------------------------------------------ 일시정지, 알림
 
 	/**
-	 * 일시정지 카드 (SPEC V11): 들어올 때 200ms 동안 나타나며 0.96배에서 1배로, 나갈 때 150ms 동안 사라진다. 사람 대 AI 는
-	 * 떠나면 기권이므로 "기권하고 메뉴로" 라고 쓴다.
+	 * 일시정지 카드 (SPEC V11): 들어올 때 200ms 동안 나타나며 0.96배에서 1배로, 나갈 때 150ms 동안 사라진다. 멈춘 동안 화면이
+	 * 보드를 가리므로 덮개는 옅다(30%). 사람 대 AI 는 떠나면 기권이므로 "기권하고 메뉴로" 라고 쓴다.
 	 *
 	 * @param a     카드의 알파 (0~1)
 	 * @param scale 카드의 크기 배수
 	 */
 	static void pause(Graphics2D g, int w, int h, int c, KeyBindings keys, boolean versus, double a, double scale) {
-		veil(g, w, h, (versus ? 0.3 : 0.55) * a);
+		veil(g, w, h, 0.3 * a);
 		double cw = (versus ? 12.5 : 11) * c;
 		double ch = 4.2 * c;
 		double x = (w - cw) / 2;

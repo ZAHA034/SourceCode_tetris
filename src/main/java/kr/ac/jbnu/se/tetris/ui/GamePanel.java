@@ -7,6 +7,7 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
+import java.awt.event.HierarchyEvent;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
@@ -33,8 +34,9 @@ import kr.ac.jbnu.se.tetris.settings.KeyNames;
 /**
  * 대전 화면 (docs/GAME.md 7장, runs/quality/SPEC.md V2·V4~V12): 사람 대 AI 와 혼자 연습. 보드, 고스트, 홀드, 미리보기 5개, 받을
  * 방해 줄 막대, 콤보·B2B, 통계, 예측 승률 막대와 흐름, 동작 글자, 카운트다운과 GO!, K.O., 결과 카드, 일시정지. 판 도중 AI 가 기준
- * AI 로 바뀌면 이름 옆 꼬리표와 아래 알림으로 알리고, 판이 오류로 멈추면 오류 카드를 띄운다. 사람 대 AI 를 멈춘 동안에는 두
- * 보드를 가린다. 창이 포커스를 잃으면(다른 창, 최소화) 창({@link TetrisApp})이 판을 멈춘다({@link GameSession#autoPause()}).
+ * AI 로 바뀌면 이름 옆 꼬리표와 아래 알림으로 알리고, 판이 오류로 멈추면 오류 카드를 띄운다. 멈춘 동안에는 보드를 가린다(사람 대
+ * AI, 혼자 연습 모두: 기록이 남는 판이라 멈춰 놓고 더미를 살펴보는 이득이 없게, 모래 화면도 같다). 창이 포커스를 잃으면(다른 창,
+ * 최소화) 창({@link TetrisApp})이 판을 멈춘다({@link GameSession#autoPause()}).
  * <p>
  * <b>그리기.</b> 화면 스레드에서 {@link GameSession#lock} 을 잡고 한다(진행 스레드는 판을 바꾸는 순간에만 잠그므로 오래 기다리지
  * 않는다). 보드 묶음은 {@link BattleBoard}, 효과는 {@link BattleFx}, 막대는 {@link BattleMeter}, 동작 글자는 {@link BattleLog}, 위
@@ -42,13 +44,20 @@ import kr.ac.jbnu.se.tetris.settings.KeyNames;
  * 읽기만 하고 판의 시계(끝난 뒤에는 세션 시계)와 상태 없는 난수로 계산하므로, 같은 판이면 언제나 같은 그림이 나온다. 효과 세기,
  * 화면 흔들림, 번쩍임 줄이기, 고스트, 색약 색상, 블록 무늬는 판을 시작할 때의 사용자 설정을 따른다({@link BattleStyle}).
  * <p>
+ * <b>다시 그리기.</b> 15ms 타이머는 화면에 보이는 동안만 돈다(메뉴·설정·모래 화면에 있을 때, 창에 붙지 않은 시험·도구의 패널은
+ * 돌지 않는다). 그림이 바뀔 때만 다시 그린다({@link #needsFrame()}): 끝난 판은 결과 카드가 뜨고 {@link #SETTLE_MS} 뒤, 멈춘 판은
+ * 일시정지 카드가 다 나타난 뒤, 오류 카드는 바로 그림이 멈춘다. 판이 끝나면 위험 표시(빨간 빛, 막대의 큰 숫자, 리셋 테두리)도
+ * 숨 쉬기를 멈춘다.
+ * <p>
  * <b>키.</b> 판의 {@link HumanInput} 이 사용자 설정의 키 묶음으로 동작으로 바꾼다(자동 반복 무시). 블록 조작은 HumanInput 으로,
  * 일시정지·메뉴·결과 카드의 고르기는 여기서 처리한다. 카운트다운과 일시정지 동안 누른 조작은 버리고, 그동안 누르고 있던 이동은 블록
- * 조작을 다시 받기 시작하는 순간 넘긴다({@link HumanInput#resumeHeld()}). 결과 카드는 이동 키로 고르고 다시 하기 키로 정하며,
- * 마우스로 눌러도 된다.
+ * 조작을 다시 받기 시작하는 순간 넘긴다({@link HumanInput#resumeHeld()}). 결과 카드는 이동 키로 고르고 확인 키(Enter)로 정한다.
+ * 다시 하기의 다른 키(R)는 언제나 "다시 하기", 메뉴 키(Esc)는 언제나 "메뉴로"다({@link BattleResult#confirmKey}). 마우스로 눌러도
+ * 된다.
  * <p>
  * <b>소리</b> ({@link BattleSounds}): 일시정지·계속, 카운트다운, 사람 보드가 위험할 때의 심장 소리(설정이 켜져 있을 때), 기권
- * 확인, 결과 카드의 고르기와 떠나기. 판의 진행 소리는 {@link GameSession} 이 낸다.
+ * 확인, 결과 카드의 고르기와 떠나기. 떠날 때는 창이 판을 먼저 멈춘 뒤 앞 판의 소리를 끝낸다. 판의 진행 소리는
+ * {@link GameSession} 이 낸다.
  */
 final class GamePanel extends JPanel {
 
@@ -79,6 +88,13 @@ final class GamePanel extends JPanel {
 	/** 일시정지 카드가 나타나는 시간과 사라지는 시간 (ms, SPEC V11). */
 	static final int PAUSE_IN_MS = 200;
 	static final int PAUSE_OUT_MS = 150;
+	/**
+	 * 끝난 판의 그림이 멈추는 때: 결과 카드가 뜬 뒤 이만큼 (ms). 그때까지 K.O.(1.2초), 이긴 보드의 금빛(1초), 결과 카드의 숫자
+	 * (0.8초), 새 기록 꼬리표(0.44초), 승률 막대 따라가기(τ 180ms)가 모두 끝난다.
+	 */
+	static final int SETTLE_MS = 1500;
+	/** 멈춘 판의 그림이 멈추는 때: 일시정지 카드가 다 나타나고 조금 뒤 (ms). */
+	private static final int PAUSE_SETTLE_MS = PAUSE_IN_MS + 50;
 
 	private final transient Actions actions;
 	private final transient BattleSounds sounds;
@@ -95,6 +111,15 @@ final class GamePanel extends JPanel {
 	private final Rectangle2D.Double[] choiceHits = new Rectangle2D.Double[BattleResult.CHOICES.length];
 	private boolean choicesShown; // 결과 카드의 단추가 지금 화면에 있다 (마우스)
 	private final double[] meterTop = new double[2]; // 보드마다 받을 줄 막대의 보이는 맨 위 (날아오는 "+N" 이 닿을 곳)
+	/** 다시 그리기 타이머: 화면에 보이는 동안만 돈다. */
+	private final transient Timer timer = new Timer(15, e -> tick());
+	// 지난번에 그린 그림의 판과 그때의 상태 (그림이 바뀌었는지 정한다, needsFrame)
+	private transient GameSession paintedFor;
+	private boolean paintedSettled;
+	private boolean paintedPaused;
+	private boolean paintedOver;
+	private boolean paintedFailed;
+	private boolean paintedBest;
 
 	GamePanel(Actions actions) {
 		this(actions, BattleSounds.engine());
@@ -143,12 +168,42 @@ final class GamePanel extends JPanel {
 				}
 			}
 		});
-		new Timer(15, e -> {
-			if (isShowing()) { // 보이지 않는 패널(시험, 화면 확인 도구)은 부른 쪽이 직접 넘긴다
-				handOff();
+		// 보이는 동안만 돈다: 메뉴·설정·모래 화면에 있는 동안은 쉬고, 창에 붙지 않은 패널(시험, 화면 확인 도구)은 켜지 않는다
+		// (그런 패널은 부른 쪽이 직접 handOff 하고 그린다). 그래서 숨은 패널이 판을 붙잡거나 화면 스레드를 깨우지 않는다.
+		addHierarchyListener(e -> {
+			if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0) {
+				if (isShowing()) {
+					timer.start();
+				} else {
+					timer.stop();
+				}
 			}
+		});
+	}
+
+	/** 15ms 마다 (보이는 동안): 누르고 있던 이동을 넘기고, 그림이 바뀔 때만 다시 그린다. */
+	private void tick() {
+		handOff();
+		if (needsFrame()) {
 			repaint();
-		}).start();
+		}
+	}
+
+	/** 다시 그리기 타이머가 도는가 (화면에 보이는 동안). 시험용. */
+	boolean ticking() {
+		return timer.isRunning();
+	}
+
+	/**
+	 * 다시 그려야 하는가: 판이 진행 중이거나(카운트다운, 알림 포함) 움직임이 남았거나, 지난번에 그린 뒤 판의 상태(멈춤, 끝,
+	 * 오류, 새 기록)가 바뀌었다. 끝난 판은 결과 카드가 뜨고 {@link #SETTLE_MS} 뒤, 멈춘 판은 일시정지 카드가 다 나타난 뒤, 오류
+	 * 카드는 바로 그림이 멈춘다. 결과 카드의 고르기(키, 마우스)와 판 바꾸기는 그 자리에서 다시 그리고, 창 크기가 바뀌면 Swing 이
+	 * 다시 그린다. 판의 소리(카운트다운, 심장 소리)는 그리기에서 나지만 그때는 언제나 진행 중이라 그림이 멈추지 않는다.
+	 */
+	boolean needsFrame() {
+		GameSession s = session;
+		return s != null && (s != paintedFor || !paintedSettled || s.paused() != paintedPaused || s.over() != paintedOver
+				|| (s.failure() != null) != paintedFailed || s.newBest() != paintedBest);
 	}
 
 	void setSession(GameSession s) {
@@ -158,6 +213,7 @@ final class GamePanel extends JPanel {
 		this.accepting = false;
 		this.choice = BattleResult.RETRY;
 		this.choicesShown = false;
+		this.paintedFor = null;
 		countdownSounds.reset();
 		if (s != null) {
 			pausedSeen = s.paused();
@@ -198,7 +254,7 @@ final class GamePanel extends JPanel {
 		}
 		if (s.over()) { // 끝났거나 오류로 멈춘 판
 			if (down) {
-				resultKey(s, a);
+				resultKey(s, a, code);
 			}
 			return;
 		}
@@ -206,8 +262,10 @@ final class GamePanel extends JPanel {
 			// 사람 대 AI 는 2초 안에 한 번 더 누르면 기권하고 메뉴로. 혼자 연습과 멈춘 판은 바로 메뉴로 (GAME.md 4장)
 			if (!s.settings.versusAi() || s.paused() || escPending(s)) {
 				escArmed = false;
-				sounds.leave(Sfx.MENU_BACK);
+				// 창이 판을 먼저 멈추고(기권, 진행 스레드가 끝나기를 기다린다) 그 뒤에 소리를 끈다: 그 사이에 판이 낸 소리(늦춘 방해
+				// 줄 경고, 화면을 그림으로 뜨며 낸 심장 소리)까지 메뉴에서 울리지 않게
 				actions.menu();
+				sounds.leave(Sfx.MENU_BACK);
 			} else {
 				escArmed = true;
 				escAtNanos = s.clockNanos();
@@ -236,8 +294,11 @@ final class GamePanel extends JPanel {
 		}
 	}
 
-	/** 끝난 판의 키: 오류 카드는 다시 하기·메뉴로, 결과 카드는 고르기(이동 키)·정하기(다시 하기 키)·메뉴로. */
-	private void resultKey(GameSession s, KeyAction a) {
+	/**
+	 * 끝난 판의 키 ({@code code} 는 누른 키). 오류 카드는 다시 하기·메뉴로. 결과 카드는 이동 키로 고르고, 확인 키(다시 하기에 묶인
+	 * Enter)로 고른 단추를 정한다. 다시 하기의 다른 키(R)는 고른 단추와 상관없이 "다시 하기", 메뉴 키는 "메뉴로".
+	 */
+	private void resultKey(GameSession s, KeyAction a, int code) {
 		if (s.failure() != null) {
 			if (a == KeyAction.RETRY) {
 				choose(BattleResult.RETRY);
@@ -252,7 +313,7 @@ final class GamePanel extends JPanel {
 		switch (a) {
 		case MOVE_LEFT -> moveChoice(-1);
 		case MOVE_RIGHT -> moveChoice(1);
-		case RETRY -> choose(choice);
+		case RETRY -> choose(code == BattleResult.confirmKey(s.human.keys()) ? choice : BattleResult.RETRY);
 		case MENU -> choose(BattleResult.MENU);
 		default -> {
 			// 다른 키는 결과 카드에서 쓰지 않는다
@@ -260,10 +321,7 @@ final class GamePanel extends JPanel {
 		}
 	}
 
-	/**
-	 * 결과 카드가 키와 마우스를 받는가 (진 판은 끝난 뒤 1.15초부터, 기권한 판은 바로, 오류 카드는 아니다). 모래 화면의
-	 * {@code SandPanel.resultReady()} 와 같다: 창이 결과 카드용 키를 따로 들을 때 같은 때부터 받게 쓴다.
-	 */
+	/** 결과 카드가 키와 마우스를 받는가 (진 판은 끝난 뒤 1.15초부터, 기권한 판은 바로, 오류 카드는 아니다). */
 	boolean resultReady() {
 		GameSession s = session;
 		return s != null && s.over() && s.failure() == null && resultAccepts(s);
@@ -288,28 +346,31 @@ final class GamePanel extends JPanel {
 		repaint();
 	}
 
-	/** 결과 카드의 단추 하나를 정한다: 다시 하기, 같은 판 다시, 메뉴로 (앞 판의 소리를 끝내고 떠난다). */
+	/**
+	 * 결과 카드의 단추 하나를 정한다: 다시 하기, 같은 판 다시, 메뉴로. 떠난 뒤(창이 앞 판을 멈추고 새 판이나 메뉴로 바꾼 뒤)에 앞
+	 * 판의 소리를 끝내고 고른 소리를 낸다. 새 판의 카운트다운 소리는 그 뒤 첫 그림에서 나므로 끊기지 않는다.
+	 */
 	private void choose(int k) {
 		switch (k) {
 		case BattleResult.RETRY -> {
-			sounds.leave(Sfx.MENU_SELECT);
 			actions.restart(false);
+			sounds.leave(Sfx.MENU_SELECT);
 		}
 		case BattleResult.SAME -> {
-			sounds.leave(Sfx.MENU_SELECT);
 			actions.restart(true);
+			sounds.leave(Sfx.MENU_SELECT);
 		}
 		default -> {
-			sounds.leave(Sfx.MENU_BACK);
 			actions.menu();
+			sounds.leave(Sfx.MENU_BACK);
 		}
 		}
 	}
 
-	/** 마우스가 결과 카드의 단추 위로: 그 단추를 고른다. */
+	/** 마우스가 결과 카드의 단추 위로: 그 단추를 고른다 (결과 카드가 키를 받기 시작한 뒤, K.O. 를 보이는 동안은 아니다). */
 	void hover(int x, int y) {
 		int k = choiceAt(x, y);
-		if (k >= 0 && k != choice) {
+		if (k >= 0 && k != choice && resultReady()) {
 			choice = k;
 			sounds.play(Sfx.MENU_MOVE);
 			repaint();
@@ -318,9 +379,8 @@ final class GamePanel extends JPanel {
 
 	/** 마우스로 누름: 결과 카드의 단추면 그것을 정한다 (키를 받기 시작한 뒤). 시험은 직접 부른다. */
 	void click(int x, int y) {
-		GameSession s = session;
 		int k = choiceAt(x, y);
-		if (s == null || k < 0 || !s.over() || s.failure() != null || !resultAccepts(s)) {
+		if (k < 0 || !resultReady()) {
 			return;
 		}
 		choice = k;
@@ -365,10 +425,37 @@ final class GamePanel extends JPanel {
 		GameSession s = session;
 		if (s != null) {
 			synchronized (s.lock) {
+				// 그리기 전의 상태를 적어 둔다: 그리는 사이에 바뀌면 다음 틱이 다르다고 보고 다시 그린다
+				long clock = s.clockNanos();
+				boolean paused = s.paused();
+				boolean over = s.over();
+				boolean failed = s.failure() != null;
+				boolean best = s.newBest();
 				paintSession(g, s);
+				paintedFor = s;
+				paintedPaused = paused;
+				paintedOver = over;
+				paintedFailed = failed;
+				paintedBest = best;
+				paintedSettled = settled(s, clock, paused, over, failed);
 			}
 		}
 		g.dispose();
+	}
+
+	/**
+	 * 방금 그린 그림이 더 바뀌지 않는가 ({@code clock} 은 그리기 전의 세션 시계): 오류 카드, 결과 카드가 뜨고
+	 * {@link #SETTLE_MS} 가 지난 끝난 판, 일시정지 카드가 다 나타난 멈춘 판.
+	 */
+	private boolean settled(GameSession s, long clock, boolean paused, boolean over, boolean failed) {
+		if (failed) {
+			return true;
+		}
+		if (over) {
+			long at = s.overAtNanos();
+			return at != GameSession.NOT_OVER && (clock - at) / 1_000_000 >= BattleResult.cardAt(s) + SETTLE_MS;
+		}
+		return paused && (clock - pauseFlipNanos) / 1_000_000 >= PAUSE_SETTLE_MS;
 	}
 
 	/** 화면 크기에서 정한 자리: 칸 크기, 첫 플레이어의 왼쪽, 위 띠의 위, 보드의 위. */
@@ -450,10 +537,9 @@ final class GamePanel extends JPanel {
 		}
 		long since = (s.clockNanos() - pauseFlipNanos) / 1_000_000;
 		if (s.paused()) {
-			if (s.settings.versusAi()) {
-				// 사람 대 AI 를 멈춘 동안에는 두 보드를 가린다: 멈춰 놓고 더미를 살펴보는 이득이 없게 (GameSession.togglePause)
-				Theme.backgroundCached(g, w, h);
-			}
+			// 멈춘 동안에는 보드를 가린다: 사람 대 AI 도 혼자 연습도 기록이 남는 판이라 멈춰 놓고 더미를 살펴보는 이득이 없게
+			// (GameSession.togglePause, 모래 화면도 같다)
+			Theme.backgroundCached(g, w, h);
 			double in = Motion.enter(Motion.clamp01(since / (double) PAUSE_IN_MS));
 			BattleOverlay.pause(g, w, h, c, s.human.keys(), s.settings.versusAi(), in,
 					st.m() > 0 ? 0.96 + 0.04 * in : 1);
@@ -505,10 +591,10 @@ final class GamePanel extends JPanel {
 		long winMs = winner(s) == i ? Math.max(0, overMs) : -1;
 		BattleHud.name(g, s, i, geo.boardX() - pad, geo.top() - (int) Math.round(2.45 * c), c, pc, winMs >= 0);
 
-		// 위험: 쌓인 높이에 곧 올라올 방해 줄(한 번에 최대 8줄)을 더해 본다
+		// 위험: 쌓인 높이에 곧 올라올 방해 줄(한 번에 최대 8줄)을 더해 본다. 판이 끝나면 위험도 끝난다(빨간 빛이 숨 쉬지 않는다)
 		int fill = maxHeight(game) + Math.min(game.pendingLines(), 8);
-		boolean danger = !game.isOver() && fill >= DANGER_HEIGHT;
-		if (danger && s.seat(i) == null && !s.paused() && !s.over() && countdown == 0 && s.user.heartbeat()) {
+		boolean danger = !s.over() && !game.isOver() && fill >= DANGER_HEIGHT;
+		if (danger && s.seat(i) == null && !s.paused() && countdown == 0 && s.user.heartbeat()) {
 			sounds.play(SoundCues.danger(fill)); // 사람의 보드만. 쿨다운이 심장 박자를 맞춘다
 		}
 		long koMs = game.isOver() ? (overMs >= 0 ? overMs : Long.MAX_VALUE / 4) : -1;

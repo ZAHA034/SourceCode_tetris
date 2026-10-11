@@ -11,6 +11,7 @@ import java.awt.Stroke;
 import java.awt.geom.Line2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -29,13 +30,24 @@ import kr.ac.jbnu.se.tetris.sand.SandSnapshot;
 final class SandHud {
 
 	private static final int G = SandRules.GRAIN;
+	/** 최고 점수를 넘었다는 꼬리표와 결과 카드 제목. 대전 결과 카드의 "새 기록" 꼬리표와 같은 말이다. */
+	static final String NEW_BEST = "새 기록";
+	/**
+	 * 목표 카드의 짧은 설명 (차례대로, 작은 창에서 넘치는 문장은 뒤에서부터 뺀다): 지우기, 콤보 배율, 끝나는 조건. 지우기와 끝나는
+	 * 조건은 메뉴({@code MenuPanel.SAND_RULES})·도움말({@code HelpPanel.SAND_LINES})과 같은 말이다. 지우기의 "두툼하게"
+	 * ({@link #GOAL_MARK})는 규칙 sand-0.3 의 지우기 문턱(알갱이 {@link SandRules#MIN_CLEAR_GRAINS}개, 칸 한 줄 분량)이다.
+	 */
+	static final String[] GOAL_LINES = { "같은 색 모래로 양쪽 벽을 두툼하게 이으면 사라져요", "연달아 지우면 배율이 올라요",
+			"점선 위까지 쌓이면 끝나요" };
+	/** 판에 얇은 띠(양쪽 벽을 이었지만 아직 얇아 남은 덩어리)가 있으면 목표 카드에서 모래색으로 밝히는 낱말. */
+	static final String GOAL_MARK = "두툼하게";
 
 	private SandHud() {
 	}
 
 	// ------------------------------------------------------------------ 위: 점수
 
-	/** 점수(가운데 큰 숫자)와 그 아래 최고 점수, 넘으면 "새 기록!". */
+	/** 점수(가운데 큰 숫자)와 그 아래 최고 점수, 넘으면 "새 기록" ({@link #NEW_BEST}). */
 	static void header(Graphics2D g, SandPanel.Geo geo, SandSnapshot s) {
 		int c = geo.c();
 		double cx = geo.boardX() + geo.boardW() / 2.0;
@@ -45,9 +57,9 @@ final class SandHud {
 		double baseline = geo.y0() + 2.35 * c;
 		if (s.newBest()) {
 			g.setFont(Theme.font(fpx, true));
-			String text = "새 기록!";
-			int w = g.getFontMetrics().stringWidth(text) + (int) Math.round(fpx * 1.2);
-			Theme.chip(g, text, (int) Math.round(cx - w / 2.0), (int) Math.round(baseline), fpx, Theme.BG_TOP, Theme.GOLD);
+			int w = g.getFontMetrics().stringWidth(NEW_BEST) + (int) Math.round(fpx * 1.2);
+			Theme.chip(g, NEW_BEST, (int) Math.round(cx - w / 2.0), (int) Math.round(baseline), fpx, Theme.BG_TOP,
+					Theme.GOLD);
 		} else {
 			labelled(g, "최고", SandPanel.number(s.best()), fpx, cx, baseline);
 		}
@@ -141,10 +153,13 @@ final class SandHud {
 	}
 
 	/**
-	 * 목표 카드: 처음 하는 사람도 무엇을 해야 하는지 알게, 같은 색 띠가 양쪽 벽을 잇는 작은 그림과 짧은 설명. 단계 카드 아래부터
-	 * 판 아래 끝까지 채운다.
+	 * 목표 카드: 처음 하는 사람도 무엇을 해야 하는지 알게, 같은 색 띠가 양쪽 벽을 잇는 작은 그림과 짧은 설명({@link #GOAL_LINES}:
+	 * 지우기, 콤보 배율, 끝나는 조건). 단계 카드 아래부터 판 아래 끝까지 채운다. 작은 창에서 카드 안에 다 들어가지 않는 문장은
+	 * (그 뒤의 문장과 함께) 뺀다. 판에 얇은 띠(양쪽 벽을 이었지만 아직 얇아 남은 덩어리)가 있으면 지우기 문장의
+	 * {@link #GOAL_MARK} 가 {@code thin}(0~1, 판의 얇은 띠 표시가 들어온 정도, {@link SandFx#thinIn})만큼 모래색이 되어 왜 안
+	 * 지워졌는지 알려 준다.
 	 */
-	static void goal(Graphics2D g, SandPanel.Geo geo, SandColors colors, int y) {
+	static void goal(Graphics2D g, SandPanel.Geo geo, SandColors colors, int y, double thin) {
 		int c = geo.c();
 		int x = geo.leftX();
 		int w = geo.sideW();
@@ -160,17 +175,23 @@ final class SandHud {
 		g.setFont(Theme.Type.BODY.px(Math.max(12, 0.46 * c)));
 		double step = Math.max(0.64 * c, g.getFontMetrics().getHeight() * 0.95);
 		g.setColor(Theme.TEXT_DIM);
-		double ty = wrap(g, "같은 색 모래로 양쪽 벽을 이으면 사라져요", ix, iy + ih + 0.9 * c, iw, step);
+		double ty = wrap(g, GOAL_LINES[0], ix, iy + ih + 0.9 * c, iw, step, thin > 0 ? GOAL_MARK : null,
+				Theme.mix(Theme.TEXT_DIM, Theme.SAND, Motion.clamp01(thin)));
+		double bottom = y + h - 0.2 * c; // 마지막 줄의 기준선이 이보다 위여야 한다
 		g.setColor(Theme.LABEL);
-		if (ty + 0.25 * c < y + h - 0.2 * c) { // 작은 창에서 넘치면 둘째 문장은 뺀다
-			wrap(g, "연달아 지우면 배율이 올라요", ix, ty + 0.25 * c, iw, step);
+		for (int i = 1; i < GOAL_LINES.length; i++) {
+			double top = ty + 0.25 * c;
+			if (top + (lines(g.getFontMetrics(), GOAL_LINES[i], iw).size() - 1) * step >= bottom) {
+				break; // 작은 창에서 넘치면 이 문장과 그 뒤는 뺀다
+			}
+			ty = wrap(g, GOAL_LINES[i], ix, top, iw, step);
 		}
 	}
 
 	/**
-	 * "같은 색으로 양쪽 벽을 이으면 사라져요" 그림: 작은 판에 섞인 모래가 쌓였고, 그 위의 파란 띠가 왼쪽 벽과 오른쪽 벽을
-	 * 잇는다(띠의 윗면은 막 사라지려는 듯 밝게). 알갱이는 6 화소 안팎(가로 32 개 이상). 메뉴의 모래 모드 설명과 모래 화면의 목표
-	 * 카드가 함께 쓴다({@link SandPanel#paintSpanPicture}).
+	 * "같은 색 모래로 양쪽 벽을 두툼하게 이으면 사라져요" 그림: 작은 판에 섞인 모래가 쌓였고, 그 위의 두툼한 파란 띠(그림 행 3~5개)가
+	 * 왼쪽 벽과 오른쪽 벽을 잇는다(띠의 윗면은 막 사라지려는 듯 밝게). 알갱이는 6 화소 안팎(가로 32 개 이상). 메뉴의 모래 모드
+	 * 설명과 모래 화면의 목표 카드가 함께 쓴다({@link SandPanel#paintSpanPicture}).
 	 */
 	static void spanPicture(Graphics2D g, ColorPalettes.Look look, double x, double y, double w, double h) {
 		int cols = Math.max(32, (int) Math.round(w / 6.0));
@@ -184,7 +205,7 @@ final class SandHud {
 		Color edge = Theme.mix(band, Color.WHITE, 0.45); // 띠의 윗면: 막 사라지려는 듯 밝게
 		for (int i = 0; i < cols; i++) {
 			int base = 1 + (int) Math.round(0.8 + 0.8 * Math.sin(i / 3.0));
-			int top = Math.min(rows, base + 3 + (int) Math.round(0.9 * Math.sin(i / 5.0 + 1)));
+			int top = Math.min(rows, base + 4 + (int) Math.round(0.9 * Math.sin(i / 5.0 + 1)));
 			for (int r = 0; r < top; r++) {
 				Color c = r < base ? look.sand(ground[(i / 4 + r) % ground.length]) : r == top - 1 ? edge : band;
 				int noise = (i * 7 + r * 13) % 5;
@@ -200,22 +221,53 @@ final class SandHud {
 		g.setStroke(old);
 	}
 
-	/** 너비가 넘치면 빈칸에서 줄을 바꿔 왼쪽 맞춰 그린다. 다음 줄의 기준선을 돌려준다. */
+	/** 너비가 넘치면 빈칸에서 줄을 바꿔({@link #lines}) 왼쪽 맞춰 그린다. 다음 줄의 기준선을 돌려준다. */
 	static double wrap(Graphics2D g, String text, double x, double y, double maxW, double step) {
+		return wrap(g, text, x, y, maxW, step, null, null);
+	}
+
+	/**
+	 * {@link #wrap(Graphics2D, String, double, double, double, double)} 과 같고, 낱말 {@code mark}(없으면 null)만
+	 * {@code markColor} 로 그린다.
+	 */
+	static double wrap(Graphics2D g, String text, double x, double y, double maxW, double step, String mark,
+			Color markColor) {
 		FontMetrics fm = g.getFontMetrics();
+		double baseline = y;
+		for (String line : lines(fm, text, maxW)) {
+			int at = mark == null ? -1 : line.indexOf(mark);
+			if (at < 0) {
+				g.drawString(line, (float) x, (float) baseline);
+			} else { // 앞 · 낱말 · 뒤를 나눠 그린다
+				Color base = g.getColor();
+				String head = line.substring(0, at);
+				float mx = (float) x + fm.stringWidth(head);
+				g.drawString(head, (float) x, (float) baseline);
+				g.setColor(markColor);
+				g.drawString(mark, mx, (float) baseline);
+				g.setColor(base);
+				g.drawString(line.substring(at + mark.length()), mx + fm.stringWidth(mark), (float) baseline);
+			}
+			baseline += step;
+		}
+		return baseline;
+	}
+
+	/** 너비 {@code maxW} 가 넘치면 빈칸에서 줄을 바꾼 줄들 (한 낱말이 더 길면 그 줄만 넘친다). */
+	static List<String> lines(FontMetrics fm, String text, double maxW) {
+		List<String> out = new ArrayList<>();
 		StringBuilder line = new StringBuilder();
 		for (String word : text.split(" ")) {
 			String next = line.length() == 0 ? word : line + " " + word;
 			if (line.length() > 0 && fm.stringWidth(next) > maxW) {
-				g.drawString(line.toString(), (float) x, (float) y);
-				y += step;
+				out.add(line.toString());
 				line = new StringBuilder(word);
 			} else {
 				line = new StringBuilder(next);
 			}
 		}
-		g.drawString(line.toString(), (float) x, (float) y);
-		return y + step;
+		out.add(line.toString());
+		return out;
 	}
 
 	// ------------------------------------------------------------------ 오른쪽: 미리보기, 통계

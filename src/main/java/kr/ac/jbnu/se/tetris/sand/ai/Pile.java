@@ -12,7 +12,7 @@ import kr.ac.jbnu.se.tetris.sand.SandRules;
  * 엔진의 모래 스텝({@link SandField#settle})보다 수십 배 빨리 흉내 낸다.
  * <p>
  * 멈춘 모래에는 빈 곳이 없다: 알갱이는 바로 아래가 비면 떨어지므로 열마다 바닥부터 꽉 차 있고, 이웃한 열의 높이 차는 2 이하다
- * (모래 package-info 4장, 규칙 {@code sand-0.2}). 그래서 판을 열 높이와 열마다의 색 순서만으로 적을 수 있다. 열 x 의 바닥에서
+ * (모래 package-info 4장, sand-0.2 부터). 그래서 판을 열 높이와 열마다의 색 순서만으로 적을 수 있다. 열 x 의 바닥에서
  * l 번째(0 부터) 알갱이는 알갱이 행 {@code 191 - l} 에 있다.
  * <ol>
  * <li><b>부서짐</b>({@link #drop}): 블록의 알갱이는 제 열에서 곧장 떨어져 그 열 위에 쌓인다.</li>
@@ -22,8 +22,10 @@ import kr.ac.jbnu.se.tetris.sand.SandRules;
  * 가라앉는다). 모든 열이 안정할 때까지 되풀이한다(먼저 들어온 열부터, 한 번에 한 알갱이). 양쪽 다 낮으면 더 낮은 쪽, 같으면
  * 번갈아 고른다. 엔진은 이때 물리 난수로 고르므로 알갱이 하나하나의 자리는 다를 수 있지만 쌓인 모양(약 63° 경사)은 같다.</li>
  * <li><b>지우기</b>({@link #settle}): 열마다 같은 색이 이어진 토막으로 나누고, 이웃한 열의 같은 색 토막이 8방향으로 닿으면(높이
- * 구간이 1 이내로 겹치면) 한 덩어리로 묶는다. 왼쪽 벽과 오른쪽 벽에 모두 닿은 덩어리를 지우고, 열을 눌러 담은 뒤(위 알갱이가
- * 떨어진다) 다시 흘리고 검사한다(연쇄). 엔진의 {@code settle} 처럼 모래가 멈출 때마다 검사하고 반짝임 시간은 없다.</li>
+ * 구간이 1 이내로 겹치면) 한 덩어리로 묶는다. 왼쪽 벽과 오른쪽 벽에 모두 닿았고 알갱이가 지우기 문턱({@link #minClear}, 규칙
+ * {@code sand-0.3} 의 {@link SandRules#MIN_CLEAR_GRAINS}) 이상인 덩어리를 지우고, 열을 눌러 담은 뒤(위 알갱이가 떨어진다) 다시
+ * 흘리고 검사한다(연쇄). 엔진의 {@code settle} 처럼 모래가 멈출 때마다 검사하고 반짝임 시간은 없다. 문턱은 엔진 판에서 옮겨 올
+ * 때 그 판의 것을 읽으므로({@link #of(SandField)}) 엔진과 같은 덩어리를 지운다.</li>
  * </ol>
  * 블록을 막 놓은 판에서 움직이는 알갱이는 모두 그 블록의 것(한 색)이라, 어느 알갱이가 먼저 미끄러지는지는 색 배치에 영향이
  * 없다. 연쇄로 여러 색이 함께 떨어질 때만 엔진과 조금 달라질 수 있다(PileTest 가 엔진과 견준다).
@@ -47,6 +49,8 @@ final class Pile {
 	final byte[] color = new byte[W * H];
 	/** 열마다 알갱이 수 (= 높이). */
 	final int[] height = new int[W];
+	/** 지우기 문턱: 양쪽 벽을 이은 덩어리라도 알갱이가 이보다 적으면 지우지 않는다. 처음은 게임 규칙, 엔진 판에서 옮기면 그 판의 것. */
+	int minClear = SandRules.MIN_CLEAR_GRAINS;
 
 	// 흘러내림 작업 목록: 열 번호, 먼저 들어온 것부터. 한 열은 한 번만 들어 있으므로 크기 W 의 고리면 된다.
 	private final int[] work = new int[W];
@@ -69,21 +73,23 @@ final class Pile {
 	/** 마지막 {@link #analyze} 이후로 판이 바뀌지 않았는가. */
 	private boolean analyzed;
 
-	/** 같은 크기의 빈 판. */
+	/** 같은 크기의 빈 판 (지우기 문턱은 게임 규칙 {@link SandRules#MIN_CLEAR_GRAINS}). */
 	Pile() {
 	}
 
 	/**
 	 * 엔진 판을 옮긴다. 반짝이는 알갱이는 곧 사라질 것이므로 빼고, 열 안의 빈 곳은 위 알갱이가 떨어진 것으로 눌러 담는다(멈춘
-	 * 판이면 그대로다). 흘리거나 지우지는 않는다.
+	 * 판이면 그대로다). 흘리거나 지우지는 않는다. 지우기 문턱은 그 판의 것({@link SandField#minClear()})을 쓴다.
 	 */
 	static Pile of(SandField f) {
 		short[] g = new short[W * H];
 		f.copyTo(g);
-		return of(g);
+		Pile p = of(g);
+		p.minClear = f.minClear();
+		return p;
 	}
 
-	/** 알갱이 배열(행 우선, 0 행이 맨 위)을 옮긴다. {@link #of(SandField)} 와 같다. */
+	/** 알갱이 배열(행 우선, 0 행이 맨 위)을 옮긴다. {@link #of(SandField)} 와 같고 지우기 문턱은 게임 규칙이다. */
 	static Pile of(short[] g) {
 		Pile p = new Pile();
 		for (int x = 0; x < W; x++) {
@@ -99,7 +105,7 @@ final class Pile {
 		return p;
 	}
 
-	/** {@code o} 의 알갱이를 이 판에 옮긴다 (배열을 새로 만들지 않는다). */
+	/** {@code o} 의 알갱이와 지우기 문턱을 이 판에 옮긴다 (배열을 새로 만들지 않는다). */
 	void copyFrom(Pile o) {
 		for (int x = 0; x < W; x++) {
 			int n = o.height[x];
@@ -110,6 +116,7 @@ final class Pile {
 		size = 0;
 		Arrays.fill(queued, false);
 		flip = o.flip;
+		minClear = o.minClear;
 		analyzed = false;
 	}
 
@@ -247,8 +254,8 @@ final class Pile {
 	}
 
 	/**
-	 * 흘리고, 좌우 벽을 잇는 덩어리를 지우고, 다시 흘리기를 지울 것이 없을 때까지 되풀이한다. 끝나면 덩어리 분석
-	 * ({@link #components})이 지금 판의 것이다.
+	 * 흘리고, 좌우 벽을 잇는 덩어리(알갱이가 {@link #minClear} 이상)를 지우고, 다시 흘리기를 지울 것이 없을 때까지 되풀이한다.
+	 * 끝나면 덩어리 분석({@link #components})이 지금 판의 것이다.
 	 *
 	 * @return 지운 알갱이 수 (연쇄 포함)
 	 */
@@ -375,11 +382,16 @@ final class Pile {
 		}
 	}
 
-	/** 좌우 벽을 잇는 덩어리의 알갱이를 지우고 열을 눌러 담는다. @return 지운 알갱이 수 */
+	/** 덩어리(뿌리 r)가 지워지는가: 좌우 벽에 모두 닿았고 알갱이가 지우기 문턱 이상이다 (엔진의 {@code markSpans} 와 같다). */
+	private boolean clears(int r) {
+		return minX[r] == 0 && maxX[r] == W - 1 && grains[r] >= minClear;
+	}
+
+	/** 좌우 벽을 잇고 문턱 이상인 덩어리의 알갱이를 지우고 열을 눌러 담는다. @return 지운 알갱이 수 */
 	private int removeSpans() {
 		boolean any = false;
 		for (int i = 0; i < runs && !any; i++) {
-			any = parent[i] == i && minX[i] == 0 && maxX[i] == W - 1;
+			any = parent[i] == i && clears(i);
 		}
 		if (!any) {
 			return 0;
@@ -391,7 +403,7 @@ final class Pile {
 			for (int i = runStart[x]; i < runStart[x + 1]; i++) {
 				int r = find(i);
 				int len = runHi[i] - runLo[i];
-				if (minX[r] == 0 && maxX[r] == W - 1) {
+				if (clears(r)) {
 					removed += len;
 					continue;
 				}

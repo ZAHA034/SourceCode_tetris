@@ -1,5 +1,6 @@
 package kr.ac.jbnu.se.tetris.ui;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -60,8 +61,9 @@ import kr.ac.jbnu.se.tetris.train.TimedRecorder;
 /**
  * 한 판의 진행 (GAME.md 3, 4장): 사람 대 AI 판의 기록(TRAINING.md 10.9)과 플레이 기록(전적, 혼자 연습 최고 기록, 기권), AI
  * 속도, 화면 효과용 사건, 소리(사람의 틱 소리와 판 끝의 결과 소리), 보정한 승률 막대, 모델을 화면 스레드에서 불러오지 않는 것,
- * 판 도중 모델 오류와 예상하지 못한 오류, 일시정지와 다시 가기 카운트다운, 같은 판 다시, 스레드와 미리 고르기가 판을 바꾸지
- * 않는 것. 사람 자리는 아무것도 하지 않거나(가만히 두면 블록이 쌓여 언젠가 진다) 시험용 손({@link #pilot})이 둔다.
+ * 판 도중 모델 오류와 예상하지 못한 오류, 일시정지와 다시 가기 카운트다운(GO! 는 처음에만), 같은 판 다시, 스레드와 미리 고르기가
+ * 판을 바꾸지 않는 것과 판이 끝나면 스스로 끝나는 것. 사람 자리는 아무것도 하지 않거나(가만히 두면 블록이 쌓여 언젠가 진다)
+ * 시험용 손({@link #pilot})이 둔다.
  */
 class GameSessionTest {
 
@@ -264,6 +266,45 @@ class GameSessionTest {
 	@Test
 	void recordsCanBeTurnedOff() throws Exception {
 		withRecords(Path.of("off"), () -> assertEquals(null, GameSession.recordsDir()));
+	}
+
+	@Test
+	void theFirstRecordOnAFreshCloneCreatesTheRecordFolder(@TempDir Path clone) throws Exception {
+		// 새로 받은 저장소에는 runs/ 가 없다: 게임의 기본 폴더(TetrisApp.HUMAN_RECORDS)를 임시 폴더 아래에 두고 첫 기록이 폴더째 남는지
+		Path games = clone.resolve(TetrisApp.HUMAN_RECORDS);
+		assertFalse(Files.exists(clone.resolve("runs")));
+		withRecords(games, () -> {
+			GameSession s = versus(CATALOG);
+			while (!s.match.isOver() && s.match.time() < 600_000) {
+				s.advance(TestKeys.HARD_DROP_EVERY_200MS.at(s.match.time()));
+			}
+			assertTrue(s.match.isOver());
+			s.saveRecord();
+			assertEquals("human", readSingleRecord(games).get("players").get(0).get("ai").asText());
+		});
+	}
+
+	@Test
+	void humanRecordsAreOffUnlessAFolderIsGiven() {
+		// IDE 에서 바로 돌린 시험·도구(Gradle 의 -Dtetris.records=off 가 없다)가 봇 판을 사람 판 자료에 남기지 않게: 게임 실행
+		// (TetrisApp.main)만 폴더를 정해 켠다. 판은 돌리지 않는다(잘못돼도 진짜 폴더에 쓰지 않게).
+		String old = System.getProperty("tetris.records");
+		try {
+			System.clearProperty("tetris.records");
+			assertNull(GameSession.recordsDir(), "속성이 없으면 남기지 않는다");
+			System.setProperty("tetris.records", " ");
+			assertNull(GameSession.recordsDir(), "비어 있어도");
+			System.setProperty("tetris.records", " OFF ");
+			assertNull(GameSession.recordsDir());
+			System.setProperty("tetris.records", " build/records-here ");
+			assertEquals(Path.of("build/records-here"), GameSession.recordsDir(), "폴더를 주면 그곳");
+		} finally {
+			if (old == null) {
+				System.clearProperty("tetris.records");
+			} else {
+				System.setProperty("tetris.records", old);
+			}
+		}
 	}
 
 	@Test
@@ -496,6 +537,7 @@ class GameSessionTest {
 		int[] locks = new int[2];
 		int clears = 0;
 		int hardDrops = 0;
+		int allGone = 0; // 칸이 모두 지워진 고정 (cells 는 비고 landed 는 4칸)
 		while (!s.over() && s.match.time() < 90_000) {
 			s.advance(p1.poll());
 			raw.tick(rawP1.poll(), rawP2.poll());
@@ -512,6 +554,13 @@ class GameSessionTest {
 				GameModel.LockResult r = s.match.lastLock(i);
 				assertEquals(r.type().code(), l.code());
 				assertEquals(4 - countIn(r.placedCells(), r.clearedRows()), l.cells().length, "지운 줄의 칸은 빠진다");
+				int[][] placed = r.placedCells();
+				int[][] landed = l.landed();
+				assertEquals(placed.length, landed.length, "내려앉은 자리는 지운 줄의 칸도 남긴다 (하드드롭 꼬리)");
+				for (int k = 0; k < placed.length; k++) { // 지우기 전의 자리에서 오른 방해 줄만큼 올린다
+					assertArrayEquals(new int[] { placed[k][0] - r.garbageRisen(), placed[k][1] }, landed[k]);
+				}
+				allGone += l.cells().length == 0 ? 1 : 0;
 				// 방해 줄 아웃으로 끝난 고정은 오르다 만 줄 수를 규칙 결과가 알려 주지 않는다 (LockFx 설명)
 				for (int[] c : r.topout() == GameModel.Topout.GARBAGE_OUT ? new int[0][] : l.cells()) {
 					// 최종 자리에는 그 블록의 칸이 있다(줄을 지우고 내려온 뒤, 방해 줄이 오른 뒤)
@@ -540,7 +589,8 @@ class GameSessionTest {
 				}
 			}
 		}
-		assertTrue(locks[0] > 30 && locks[1] > 30, "고정 " + locks[0] + " / " + locks[1]);
+		assertTrue(locks[0] > 30 && locks[1] > 30,
+				"고정 " + locks[0] + " / " + locks[1] + " (칸이 모두 지워진 고정 " + allGone + ")");
 		assertTrue(clears > 5, "줄 지우기 " + clears);
 		assertTrue(hardDrops > 10, "하드드롭 " + hardDrops);
 		for (int i = 0; i < 2; i++) {
@@ -846,6 +896,36 @@ class GameSessionTest {
 		}
 	}
 
+	@Test
+	void winSwingTagsNeedACauseAndRisenGarbageSaysItRose() {
+		assertFalse(GameSession.isSwing(0.5, 0.85, ""), "원인 없는 움직임(처음 놓은 블록 등)은 꼬리표를 띄우지 않는다");
+		assertTrue(GameSession.isSwing(0.5, 0.56, "AI 공격 3줄"));
+		assertTrue(GameSession.isSwing(0.5, 0.44, "나 1줄 지움"));
+		assertFalse(GameSession.isSwing(0.5, 0.53, "AI 공격 3줄"), "5%p 보다 작다");
+		assertFalse(GameSession.isSwing(Double.NaN, 0.9, "AI 공격 3줄"), "첫 예측");
+		// 원인 문구: 방해 줄이 올라온 고정은 "나 방해 줄 2줄 올라옴" (공격 "AI 공격 3줄", 지우기 "나 1줄 지움" 처럼 무슨 일인지 말한다)
+		GameSession.Settings st = GameSession.Settings.versus(level(4), neutral());
+		GameSession s = new GameSession(st, 43L, x -> {
+		}, choices(st, 43L), null, System::nanoTime);
+		AiController me = pilot(s, 43L);
+		int risen = 0;
+		while (!s.over() && s.match.time() < 90_000) {
+			s.advance(me.poll());
+			synchronized (s.lock) {
+				GameModel.LockResult r0 = s.match.lastLock(0);
+				GameModel.LockResult r1 = s.match.lastLock(1);
+				boolean sent = r0 != null && r0.sent() > 0 || r1 != null && r1.sent() > 0;
+				int who = r0 != null && r0.garbageRisen() > 0 ? 0 : r1 != null && r1.garbageRisen() > 0 ? 1 : -1;
+				if (!sent && who >= 0) {
+					int n = s.match.lastLock(who).garbageRisen();
+					assertEquals(s.name(who) + " 방해 줄 " + n + "줄 올라옴", s.swingCause());
+					risen++;
+				}
+			}
+		}
+		assertTrue(risen > 0, "방해 줄이 올라온 고정");
+	}
+
 	// ------------------------------------------------------------------ 모델 불러오기 (화면 스레드는 기다리지 않는다)
 
 	/** 1단계는 기준 AI, 2단계는 없는 모델 파일 (불러오면 실패해 기준 AI 로 대신한다). 승률 예측망은 없다. */
@@ -909,7 +989,8 @@ class GameSessionTest {
 				await(() -> time(s) == 400, "판의 시계는 불러온 때부터 간다");
 				synchronized (s.lock) {
 					assertTrue(s.loadFallback(), "없는 모델이라 기준 AI 가 대신 둔다");
-					assertEquals(new GameSession.AiStatus(true, "학습한 AI를 불러오지 못해 기준 AI로 둡니다"), s.aiStatus());
+					assertEquals(new GameSession.AiStatus(true, "고른 AI의 모델을 쓸 수 없어 기준 AI로 둬요"), s.aiStatus(),
+							"메뉴의 알림과 같은 문구");
 				}
 				assertNotNull(s.ai(1));
 			} finally {
@@ -1048,11 +1129,42 @@ class GameSessionTest {
 		}, seats, null, System::nanoTime);
 		synchronized (s.lock) {
 			assertTrue(s.aiStatus().fallback());
-			assertEquals("학습한 AI를 불러오지 못해 기준 AI로 둡니다", s.aiStatus().reason());
+			assertEquals("고른 AI의 모델을 쓸 수 없어 기준 AI로 둬요", s.aiStatus().reason());
 		}
 		play(s, pilot(s, 7L), 5_000);
 		s.forfeit();
 		assertEquals(PlayRecords.empty(), save.records(), "기준 AI 로 둔 판은 그 난이도의 전적이 아니다");
+	}
+
+	@Test
+	void anUnreadableModelBundleIsShownAsTheBaselineAndNotRecorded() {
+		// 모델 묶음(manifest)을 읽지 못하면 카탈로그는 모든 단계를 기준 AI 로 둔다(고른 모델의 대신이 아니므로 fallback 이 없다).
+		// 판은 메뉴처럼 기준 AI 라고 알리고, 그 판은 난이도의 전적에 남기지 않는다.
+		assertNotNull(CATALOG.problem(), "시험용 카탈로그는 모델 묶음이 없다");
+		SaveData save = SaveData.inMemory();
+		GameSession s = new GameSession(GameSession.Settings.versus(level(3), neutral()), CATALOG, 8L, save, x -> {
+		});
+		synchronized (s.lock) {
+			assertTrue(s.baseline(1), "AI 이름표의 기준 AI 꼬리표");
+			assertFalse(s.baseline(0), "사람 자리는 아니다");
+			assertTrue(s.loadFallback());
+			assertEquals(new GameSession.AiStatus(true, "학습한 AI를 불러오지 못해 기준 AI로 둬요"), s.aiStatus(),
+					"메뉴의 알림과 같은 문구");
+		}
+		play(s, pilot(s, 8L), 5_000);
+		s.forfeit();
+		assertEquals(PlayRecords.empty(), save.records(), "기준 AI 로 둔 판은 그 난이도의 전적이 아니다");
+
+		GameSession solo = new GameSession(GameSession.Settings.solo(3000, GameModel.Scheduler.S_3), CATALOG, 8L, save,
+				x -> {
+				});
+		synchronized (solo.lock) {
+			assertSame(GameSession.AiStatus.OK, solo.aiStatus(), "혼자 연습에는 AI 가 없다");
+			assertFalse(solo.baseline(0));
+		}
+		play(solo, pilot(solo, 8L), 5_000);
+		solo.forfeit();
+		assertEquals(1, save.records().solo(PlayRecords.soloSetup(3000, "S-3")).games(), "혼자 연습은 그대로 남긴다");
 	}
 
 	@Test
@@ -1075,7 +1187,36 @@ class GameSessionTest {
 			assertEquals(s.match.time(), v.fastestWinMs());
 			assertEquals(game == 2, s.newBest(), "첫 승은 새 기록이 아니고, 두 번째 연승은 최고 연승");
 			assertEquals(v, s.records().versus(1));
+			assertEquals(game, v.streak());
+			assertEquals(v.bestStreak(), v.streak(), "이 판까지의 연승이 가장 긴 연승 (결과 카드의 \"2연승\")");
 		}
+	}
+
+	@Test
+	void aNewBestIsJudgedAgainstWhatAnotherWindowSaved(@TempDir Path dir) {
+		// 두 창이 같은 저장 파일을 쓴다. 이 창(a)이 판을 두는 동안 다른 창(b)이 더 빠른 승리와 더 긴 연승을 남겼으면, 이 창이 이긴
+		// 판은 새 기록이 아니다 (이 창이 처음 읽은 낡은 기록과 비교하지 않는다)
+		SaveData a = SaveData.open(dir);
+		SaveData b = SaveData.open(dir);
+		a.updateRecords(r -> r.withVersus(1, PlayRecords.Outcome.WIN, 890_000)); // 이 창이 아는 기록: 1연승, 14분 50초
+		b.updateRecords(r -> r.withVersus(1, PlayRecords.Outcome.WIN, 1_000) // 다른 창: 3연승(합쳐 4연승), 1초 승리, 그리고 패배
+				.withVersus(1, PlayRecords.Outcome.WIN, 1_000).withVersus(1, PlayRecords.Outcome.WIN, 1_000)
+				.withVersus(1, PlayRecords.Outcome.LOSS, 0));
+		GameSession.Settings st = GameSession.Settings.versus(level(1), neutral()); // 느린 초급
+		GameSession s = new GameSession(st, 11L, a, x -> {
+		}, choices(st, 11L), null, System::nanoTime);
+		AiController fast = new AiController(s.match.player(0), () -> Opponent.of(s.match.player(1).game()),
+				new Brain(new BaselineScorer(), 0, null, Chooser.rng(11L, 1)), 50, 30);
+		while (!s.over() && s.match.time() < 880_000) {
+			s.advance(fast.poll());
+		}
+		assertEquals(TimedMatch.Result.P1, s.result(), "빠른 손이 이긴다 (" + s.match.time() + "ms)");
+		s.finishIfOver();
+		PlayRecords.Versus v = s.records().versus(1);
+		assertEquals(5, v.wins(), "다른 창이 남긴 판 위에 더했다");
+		assertEquals(1_000, v.fastestWinMs());
+		assertEquals(4, v.bestStreak());
+		assertFalse(s.newBest(), "다른 창이 남긴 가장 빠른 승리·가장 긴 연승을 넘지 못했다");
 	}
 
 	@Test
@@ -1099,6 +1240,9 @@ class GameSessionTest {
 		assertEquals(2, save.records().solo(setup).games());
 		assertEquals(40_000, save.records().solo(setup).bestTimeMs());
 		assertTrue(second.newBest(), "더 오래 버텼다");
+		// 새 기록이면 records() 는 이 판을 더한 기록이고 이 판의 버틴 시간이 그 기록의 값이다 (결과 카드의 "최장 시간 0:40")
+		assertEquals(save.records(), second.records());
+		assertEquals(second.match.time(), second.records().solo(setup).bestTimeMs());
 		assertEquals(TimedMatch.Result.OVER, second.result());
 	}
 
@@ -1134,6 +1278,28 @@ class GameSessionTest {
 			assertEquals(a.sentTotal(), b.sentTotal());
 		}
 		assertEquals(0, direct.ai(1).prefetched(), "스레드 없이 진행하면 미리 고르지 않는다");
+	}
+
+	@Test
+	void theGameThreadAndTheAiWorkerEndOnTheirOwnWhenTheGameEnds() throws Exception {
+		// 결과 카드를 띄워 둔 동안(아직 떠나지 않음) 진행 스레드가 1ms 마다 깨어나거나 미리 고르기 일꾼이 남지 않는다
+		GameSession.Settings st = GameSession.Settings.versus(level(5), neutral());
+		AtomicLong now = new AtomicLong();
+		AtomicInteger overs = new AtomicInteger();
+		GameSession s = new GameSession(st, 24L, x -> overs.incrementAndGet(), catalogChoices(st, 24L), null, now::get);
+		s.start();
+		try {
+			assertFalse(s.threadsDone());
+			now.set(ms(GameSession.COUNTDOWN_MS + 900_000));
+			await(s::over, "판이 끝난다");
+			await(s::threadsDone, "진행 스레드와 일꾼이 스스로 끝난다");
+			assertEquals(1, overs.get(), "끝났다고 한 번 알린 뒤에 끝난다");
+			assertTrue(s.ai(1).planned() > 10, "AI 가 두었다");
+		} finally {
+			s.stop(); // 떠날 때: 이미 끝난 스레드여도 된다
+		}
+		assertTrue(s.threadsDone());
+		assertEquals(1, overs.get());
 	}
 
 	// ------------------------------------------------------------------ 모델 오류와 예상하지 못한 오류
@@ -1180,20 +1346,31 @@ class GameSessionTest {
 		GameSession s = versusWith(new BreaksAfter(3, false), System::nanoTime, new AtomicInteger());
 		AiController me = pilot(s, 5L);
 		boolean noticed = false;
+		long firstAge = -2; // 알림을 처음 본 틱의 noticeAge
 		synchronized (s.lock) {
 			assertFalse(s.baseline(1));
 			assertSame(GameSession.AiStatus.OK, s.aiStatus());
+			assertEquals(-1, s.noticeAge(1), "아직 바뀌지 않았다");
 		}
 		while (!s.over() && s.match.time() < 60_000) {
 			s.advance(me.poll());
 			synchronized (s.lock) {
-				noticed |= s.notice(1);
+				long age = s.noticeAge(1);
+				boolean shown = s.notice(1);
+				assertEquals(age >= 0 && age < GameSession.NOTICE_MS, shown, () -> "알림은 바뀐 뒤 NOTICE_MS 동안: " + age);
+				assertEquals(-1, s.noticeAge(0), "사람 자리는 바뀌지 않는다");
+				if (shown && !noticed) {
+					firstAge = age;
+				}
+				noticed |= shown;
 			}
 		}
 		assertTrue(noticed, "기준 AI로 바뀌었다는 알림을 잠시 보인다");
+		assertEquals(0, firstAge, "바뀐 그 틱에 알림이 뜬다 (화면의 알림이 처음부터 나타나며 들어온다)");
 		synchronized (s.lock) {
 			assertTrue(s.baseline(1));
 			assertFalse(s.notice(1), "알림은 잠깐만");
+			assertTrue(s.noticeAge(1) >= GameSession.NOTICE_MS, "알림이 끝난 뒤에도 바뀐 뒤 흐른 시간은 센다: " + s.noticeAge(1));
 			assertTrue(s.aiStatus().fallback());
 			assertEquals("AI 모델에 문제가 생겨 기준 AI로 바꿨어요", s.aiStatus().reason());
 		}
@@ -1383,6 +1560,37 @@ class GameSessionTest {
 			assertEquals(750, time(s), "아직 카운트다운 중");
 			now.set(ms(19_100));
 			await(() -> time(s) == 850, "카운트다운이 끝난 0.1초 뒤");
+		} finally {
+			s.stop();
+		}
+	}
+
+	@Test
+	void goIsHiddenWhilePausedAndShownOnlyAtTheStart() throws Exception {
+		AtomicLong now = new AtomicLong();
+		GameSession s = new GameSession(GameSession.Settings.solo(1000, GameModel.Scheduler.NONE), 3L, x -> {
+		}, new AiCatalog.Choice[1], null, now::get);
+		s.start();
+		try {
+			now.set(ms(1_000));
+			s.togglePause(); // 시작 카운트다운 중에 멈춤
+			assertEquals(-1, s.goAgeMs());
+			now.set(ms(2_000));
+			s.togglePause(); // 풀면 시작 카운트다운을 이어 간다 (남은 2초, 2·1 을 더하지 않는다)
+			now.set(ms(4_300));
+			await(() -> time(s) == 300, "판의 시계가 0.3초");
+			assertEquals(300, s.goAgeMs(), "시작 카운트다운 중에 멈췄다 풀었으면 GO! 는 처음처럼 뜬다");
+			s.togglePause(); // GO! 가 보이는 동안 멈춤
+			assertTrue(s.paused());
+			assertEquals(-1, s.goAgeMs(), "멈춘 동안에는 GO! 를 그리지 않는다 (다시 갈 때 남은 GO! 가 뜨지 않게)");
+			assertFalse(s.showGo());
+			now.set(ms(6_000));
+			s.togglePause(); // 2·1 카운트다운 뒤 다시 간다
+			assertEquals(2, s.countdown());
+			assertEquals(-1, s.goAgeMs());
+			now.set(ms(8_100));
+			await(() -> time(s) == 400, "다시 가기 카운트다운이 끝난 0.1초 뒤");
+			assertEquals(-1, s.goAgeMs(), "GO! 는 처음에만: 남은 시간만큼 다시 뜨지 않는다");
 		} finally {
 			s.stop();
 		}

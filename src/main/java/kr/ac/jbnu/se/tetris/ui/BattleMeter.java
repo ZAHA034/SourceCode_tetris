@@ -147,7 +147,7 @@ final class BattleMeter {
 		}
 		double visibleTop = Math.min(bottom, y + GAP);
 		if (shown > 0) {
-			count(g, shown, x + w / 2.0, visibleTop, c, now, st);
+			count(g, shown, x + w / 2.0, visibleTop, c, now, st, !s.over());
 		}
 		return visibleTop;
 	}
@@ -163,21 +163,29 @@ final class BattleMeter {
 		return now - received.get(received.size() - 1 - fromTop).at() - flight;
 	}
 
-	/** 막대 안의 둥근 조각 하나 (양옆 2 화소 안쪽). */
-	private static void segment(Graphics2D g, int x, double y, int w, double h) {
+	/**
+	 * 막대 안의 둥근 조각 하나 (양옆 2 화소 안쪽), 지금 칠로. 단색이면 둥근 카드({@link Theme#card})로 그려 조각 그림을 다시 쓴다
+	 * (긴 조각도 사각형 몇 번이라 D3D 에서 싸다). 무늬(빗금)는 예전처럼 바로 칠한다.
+	 */
+	static void segment(Graphics2D g, int x, double y, int w, double h) {
 		int iy = (int) Math.round(y);
 		int ih = (int) Math.round(y + h) - iy;
 		if (ih > 0) {
 			int arc = Math.min(w - 4, ih);
-			g.fillRoundRect(x + 2, iy, w - 4, ih, arc, arc);
+			if (g.getPaint() instanceof Color fill) {
+				Theme.card(g, x + 2, iy, w - 4, ih, arc, fill, null);
+			} else {
+				g.fillRoundRect(x + 2, iy, w - 4, ih, arc, arc);
+			}
 		}
 	}
 
-	/** 줄 수: 8줄 아래는 0.55c 숫자, 8줄 이상은 0.8c 큰 숫자가 숨 쉰다 (알파 0.65~1). */
-	private static void count(Graphics2D g, int lines, double cx, double topY, int c, long now, BattleStyle st) {
+	/** 줄 수: 8줄 아래는 0.55c 숫자, 8줄 이상은 0.8c 큰 숫자가 숨 쉰다 (알파 0.65~1, 판이 끝나면({@code live} 가 아니면) 멈춘다). */
+	private static void count(Graphics2D g, int lines, double cx, double topY, int c, long now, BattleStyle st,
+			boolean live) {
 		String text = String.valueOf(lines);
 		if (lines >= RISE) {
-			Composite old = BattleFx.alpha(g, 0.65 + 0.35 * Motion.pulse(now, st.maxHz()));
+			Composite old = BattleFx.alpha(g, live ? 0.65 + 0.35 * Motion.pulse(now, st.maxHz()) : 1);
 			g.setColor(Theme.DANGER);
 			g.setFont(Theme.display(0.8 * c));
 			Theme.drawNumber(g, text, cx, topY - 0.22 * c, Theme.Align.CENTER);

@@ -19,15 +19,16 @@ import kr.ac.jbnu.se.tetris.sand.SandPiece;
 import kr.ac.jbnu.se.tetris.sand.SandRules;
 
 /**
- * 빠른 시뮬레이션 판 {@link Pile}: 부서짐, 흘러내림(절벽은 밑에서부터), 지우기와 연쇄, 칸 판, 그리고 엔진의 모래 스텝
- * ({@link SandField#settle})과 같은 결과를 내는지.
+ * 빠른 시뮬레이션 판 {@link Pile}: 부서짐, 흘러내림(절벽은 밑에서부터), 지우기와 연쇄, 지우기 문턱(sand-0.3), 칸 판, 그리고
+ * 엔진의 모래 스텝({@link SandField#settle})과 같은 결과를 내는지. 엔진 쪽 판은 게임과 같은 지우기 문턱으로 만든다.
  */
 class PileTest {
 
 	private static final int G = SandRules.GRAIN;
 
+	/** 게임과 같은 크기·지우기 문턱의 빈 엔진 판 (물리 난수 {@code SplitMix64(0)}). */
 	private static SandField emptyField() {
-		return new SandField(SandRules.WIDTH, SandRules.HEIGHT, new SplitMix64(0));
+		return SandField.standard(new SplitMix64(0));
 	}
 
 	private static void fillCell(SandField f, int row, int col, SandColor c) {
@@ -154,6 +155,48 @@ class PileTest {
 				assertEquals(SandColor.GREEN.code(), p.colorAt(x, l));
 			}
 		}
+	}
+
+	/**
+	 * 지우기 문턱: 블록 하나 분량(256알)의 파랑 띠가 양쪽 벽을 이어도 엔진과 이 판 모두 지우지 않는다. 같은 띠를 칸 한 줄
+	 * 두께(640알)로 채우면 둘 다 지운다. 문턱은 엔진 판에서 읽으므로 문턱 0 인 엔진 판에서 옮기면 얇은 띠도 함께 지운다.
+	 */
+	@Test
+	void thinBandsStayAndTheThresholdComesFromTheEngineField() {
+		SandField f = emptyField();
+		for (int y = SandRules.HEIGHT - 4; y < SandRules.HEIGHT; y++) {
+			for (int x = 0; x < Pile.W; x++) {
+				if (y > SandRules.HEIGHT - 4 || x < 16) {
+					f.set(y, x, Grain.of(SandColor.BLUE, 0, 0, 0));
+				}
+			}
+		}
+		assertEquals(SandRules.PIECE_GRAINS, f.count());
+		Pile p = Pile.of(f);
+		assertEquals(SandRules.MIN_CLEAR_GRAINS, p.minClear);
+		assertEquals(0, p.settle(), "256알 띠는 남는다");
+		assertEquals(0, f.copy().settle(SandBrain.SETTLE_STEPS), "엔진도 같다");
+		Pile c = new Pile();
+		c.minClear = 0;
+		c.copyFrom(p);
+		assertEquals(SandRules.MIN_CLEAR_GRAINS, c.minClear, "복사하면 문턱도 옮긴다");
+
+		SandField old = new SandField(SandRules.WIDTH, SandRules.HEIGHT, new SplitMix64(0));
+		SandField thick = emptyField();
+		for (int y = SandRules.HEIGHT - G; y < SandRules.HEIGHT; y++) {
+			for (int x = 0; x < Pile.W; x++) {
+				thick.set(y, x, Grain.of(SandColor.BLUE, 0, 0, 0));
+				if (y >= SandRules.HEIGHT - 4 && (y > SandRules.HEIGHT - 4 || x < 16)) {
+					old.set(y, x, Grain.of(SandColor.BLUE, 0, 0, 0));
+				}
+			}
+		}
+		assertEquals(SandRules.MIN_CLEAR_GRAINS, Pile.of(thick).settle(), "칸 한 줄(640알)이면 지운다");
+		assertEquals(SandRules.MIN_CLEAR_GRAINS, thick.copy().settle(SandBrain.SETTLE_STEPS));
+		Pile fromOld = Pile.of(old);
+		assertEquals(0, fromOld.minClear, "문턱 0 인 엔진 판의 문턱을 읽는다");
+		assertEquals(SandRules.PIECE_GRAINS, fromOld.settle());
+		assertEquals(SandRules.PIECE_GRAINS, old.copy().settle(SandBrain.SETTLE_STEPS));
 	}
 
 	@Test

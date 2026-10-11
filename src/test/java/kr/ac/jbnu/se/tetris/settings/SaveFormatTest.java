@@ -75,12 +75,12 @@ class SaveFormatTest {
 
 	@Test
 	void aFileWrittenBeforeTheNewSettingsLoadsWithTheirDefaults() {
-		// 10-06 형식 그대로의 파일 (AI 속도·효과·흔들림·번쩍임·심장 소리가 생기기 전)
+		// 10-06 형식 그대로의 파일 (AI 속도·효과·흔들림·번쩍임·심장 소리가 생기기 전, 모래 규칙 세대를 적기 전)
 		String text = String.join("\n", "# Tetris Battle 설정과 기록.", "format=tetris-save-1", "das_ms=150", "ghost=false",
 				"volume=40", "menu.mode=solo", "menu.versus.level=4", "record.sand.games=1", "record.sand.best_score=500",
 				"record.sand.best_multiplier=2", "");
 		SaveFormat.Parsed p = SaveFormat.read(text);
-		assertTrue(p.warnings().isEmpty(), p.warnings().toString());
+		assertEquals(1, p.warnings().size(), "옛 규칙의 모래 기록만 버린다: " + p.warnings());
 		UserSettings u = p.settings();
 		assertEquals(150, u.dasMs());
 		assertFalse(u.ghost());
@@ -91,7 +91,34 @@ class SaveFormatTest {
 		assertFalse(u.calmFlash());
 		assertTrue(u.heartbeat());
 		assertEquals("solo", u.menu().get(MenuMemory.MODE));
-		assertEquals(new PlayRecords.Sand(1, 500, 2), p.records().sand());
+		assertEquals(PlayRecords.Sand.NONE, p.records().sand(), "sand-0.2 까지의 모래 기록은 sand-0.3 에서 새로 시작한다");
+	}
+
+	/**
+	 * 모래 기록에는 규칙 세대를 함께 적는다({@code record.sand.rules}). 세대가 다르거나 적혀 있지 않은(sand-0.2 까지의) 모래 기록은
+	 * 점수의 뜻이 달라 버리고 새로 시작한다. 다른 기록과 설정은 그대로 읽는다.
+	 */
+	@Test
+	void sandRecordsOfAnotherRuleGenerationStartFresh() {
+		PlayRecords r = PlayRecords.empty().withSand(4_480, 2).withVersus(3, PlayRecords.Outcome.WIN, 60_000);
+		String text = SaveFormat.write(UserSettings.defaults(), r);
+		assertTrue(entries(text).contains("record.sand.rules=" + PlayRecords.SAND_RULES), text);
+		assertEquals(r, SaveFormat.read(text).records(), "지금 세대의 기록은 그대로 읽는다");
+		assertFalse(SaveFormat.write(UserSettings.defaults(), PlayRecords.empty()).contains("record.sand"),
+				"모래 기록이 없으면 세대도 적지 않는다");
+
+		SaveFormat.Parsed old = SaveFormat.read(String.join("\n", "format=tetris-save-1", "das_ms=150",
+				"record.versus.3.wins=1", "record.sand.games=40", "record.sand.best_score=672887",
+				"record.sand.best_multiplier=10", "record.sand.rules=2", ""));
+		assertEquals(PlayRecords.Sand.NONE, old.records().sand(), "다른 세대(2)의 모래 기록은 버린다");
+		assertEquals(1, old.records().versus(3).wins(), "다른 기록은 그대로");
+		assertEquals(150, old.settings().dasMs());
+		assertEquals(1, old.warnings().size(), old.warnings().toString());
+		assertTrue(old.warnings().get(0).contains("모래 규칙"), old.warnings().toString());
+		// 버린 뒤 처음 끝낸 판이 새 세대의 첫 기록이다
+		PlayRecords fresh = old.records().withSand(1_000, 1);
+		assertEquals(new PlayRecords.Sand(1, 1_000, 1), fresh.sand());
+		assertTrue(SaveFormat.write(old.settings(), fresh).contains("record.sand.rules=" + PlayRecords.SAND_RULES));
 	}
 
 	@Test
@@ -146,7 +173,8 @@ class SaveFormatTest {
 		// 사람이 메모장으로 쓴 파일: 공백, 소문자 키 이름, ":" 구분, 이어지는 줄(역슬래시)도 properties 규칙대로 읽는다
 		String text = String.join("\n", "! 느낌표 주석도 된다", "format = tetris-save-1", "das_ms : 130",
 				"key.hard_drop = enter", "key.retry = r, \\", "    f5", "record.sand.games=2",
-				"record.sand.best_score=9000", "record.sand.best_multiplier=6", "");
+				"record.sand.best_score=9000", "record.sand.best_multiplier=6",
+				"record.sand.rules = " + PlayRecords.SAND_RULES, "");
 		SaveFormat.Parsed p = SaveFormat.read(text);
 		assertEquals(1, p.version());
 		assertTrue(p.recognized());

@@ -11,9 +11,13 @@ import java.awt.FontMetrics;
 import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.GraphicsConfiguration;
 import java.awt.Rectangle;
 import java.awt.Shape;
 import java.awt.Stroke;
+import java.awt.Transparency;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.awt.event.HierarchyEvent;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
@@ -26,10 +30,14 @@ import java.awt.geom.Path2D;
 import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
@@ -52,22 +60,29 @@ import kr.ac.jbnu.se.tetris.settings.UserSettings;
 
 /**
  * 첫 화면 (docs/GAME.md 7장): 모드 카드 셋(사람 대 AI, 혼자 연습, 모래 모드) → 그 모드의 설정만 → 시작. 기본 Swing 부품
- * 없이 직접 그리고, 1280 × 720 가상 화면을 창 크기에 맞춰 늘려 그린다. 마우스(누르기)와 키보드(↑↓·Tab 줄, ←→ 고르기,
- * Enter·Space 시작)로 고른다.
+ * 없이 직접 그리고, 1280 × 720 가상 화면을 창 크기에 맞춰 늘려 그린다. 마우스(누르기)와 키보드(↑↓·Tab 줄, Shift+Tab 위 줄,
+ * ←→ 고르기, Enter·Space 시작)로 고른다. 누르고 있는 Enter·Space 의 자동 반복은 시작으로 받지 않는다: 결과 카드·설정에서 Enter 로
+ * "메뉴로" 를 고르고 계속 누르고 있어도 메뉴가 그 반복으로 판을 시작하지 않는다({@link #heldKeys}).
  * <ul>
  * <li>사람 대 AI: 난이도(처음은 2단계 중급), AI 속도(50~150%, 바꾸면 바로 사용자 설정에 저장, 설정 화면의 AI 속도와 같은
- * 값), 페르소나(4·5단계에서만, GAME.md 6.2). 오른쪽 위에 AI 모델 상태(불러오는 중, 준비됨, 기준 AI 로 대신).</li>
+ * 값), 페르소나(4·5단계에서만, GAME.md 6.2). 오른쪽 위에 AI 모델 상태(불러오는 중, 준비됨, 기준 AI 로 대신). 시작 단추 왼쪽에
+ * 고른 난이도의 전적 한 줄("전적 3승 2패 · 최고 3연승", 한 판도 없으면 없음, {@link #recordLine}).</li>
  * <li>혼자 연습: 블록 속도(중력 상한)와 방해 줄.</li>
  * <li>모래 모드: 시작 단계와 최고 점수.</li>
  * </ul>
  * 고른 것(모드, 난이도, 페르소나, 혼자 연습·모래 모드의 설정)은 시작할 때 저장 파일의 메뉴 기억({@link MenuMemory})에 남기고,
  * 다음에 게임을 켜면 그대로 고른 채로 연다. 오른쪽 위에는 설정·도움말 같은 다른 화면으로 가는 단추를 둘 자리가 있다
- * ({@link #addLink}).
+ * ({@link #addLink}). 창이 짧은 알림을 띄울 수 있다: 시작 단추 오른쪽에 {@value #NOTICE_MS}ms 동안 보이고 끝의
+ * {@value #NOTICE_FADE_MS}ms 에 옅어진다(기권 뒤 "기권 · 패배로 기록했어요", {@link #notice}).
  * <p>
  * 움직임 (runs/quality/SPEC.md V13): 양옆 여백에 옅은 블록이 천천히 떨어지고({@link MenuDecor}, 효과 세기가 끔이면 없음),
  * 키보드 초점이 있는 것에 네 귀퉁이 꺾쇠가 150ms 동안 옮겨 가며, 시작 단추는 누르면 0.1초 작아지고 초점이 있으면 빛이 천천히
- * 숨 쉰다. 다시 그리기 타이머(33ms)는 메뉴가 보이고 움직일 것이 있을 때만 돈다. 그림은 시계({@link #clock})로만 정해지므로
- * 화면 확인 도구가 시계를 멈춰 그린다.
+ * 숨 쉰다. 다시 그리기 타이머(33ms)는 메뉴가 보이고 움직일 것이 있을 때만 돈다. 창이 비활성이면 떨어지는 블록과 숨 쉬는 빛이
+ * 그 자리에 멈춘다({@link #windowActive}). 그림은 시계({@link #clock})로만 정해지므로 화면 확인 도구가 시계를 멈춰 그린다.
+ * <p>
+ * 그리기 비용: 움직이지 않는 부분(바탕, 제목, 큰 카드, 모드 카드, 모드마다 설정)은 고른 것·초점·마우스·설정·기록이 바뀔 때만 그림
+ * 한 장에 다시 그려 두고({@link #paintLayer}), 프레임마다 그 그림 위에 떨어지는 블록, 단추, 모델 상태, 키 안내, 시작 단추, 꺾쇠만
+ * 그린다.
  * <p>
  * 소리 (audio 패키지 설명의 표): ↑↓·Tab 으로 줄이 바뀌면 MENU_MOVE(끝에서는 조용히), ←→·마우스로 값이 바뀌면 MENU_MOVE, 끝이라
  * 안 바뀌거나 잠긴 페르소나를 누르면 DENY, 시작하면 MENU_SELECT. 설정·도움말을 열고 닫는 소리는 창(TetrisApp)이 낸다.
@@ -77,6 +92,11 @@ final class MenuPanel extends JPanel {
 	private static final long serialVersionUID = 1L;
 	private static final int W = 1280;
 	private static final int H = 720;
+
+	/** 알림({@link #notice})이 보이는 시간 (ms). */
+	static final int NOTICE_MS = 2000;
+	/** 알림이 끝에 옅어지는 시간 (ms, {@link #NOTICE_MS} 안). */
+	static final int NOTICE_FADE_MS = 400;
 
 	/** 메뉴에서 판을 시작한다 (TetrisApp 이 정한다). */
 	interface Starter {
@@ -215,6 +235,26 @@ final class MenuPanel extends JPanel {
 	private transient Rectangle focusTarget;
 	/** 시작 단추를 누른 때 (눌림 피드백). */
 	private long pressedAt = Long.MIN_VALUE / 2;
+	/** 지금 알림의 글 ({@link #notice}), 없으면 null. */
+	private transient String noticeText;
+	/** 알림을 띄운 때. */
+	private long noticeAt = Long.MIN_VALUE / 2;
+	/** 지금 눌려 있는 키: 누르고 있는 Enter·Space 의 자동 반복을 거른다. */
+	private final transient Set<Integer> down = new HashSet<>();
+	/** 창이 활성인가 (아니면 떨어지는 블록과 숨 쉬는 빛을 멈춘다). */
+	private boolean windowActive = true;
+	/** 장식 시계에서 뺄 시간 (ms): 창이 비활성이던 동안. 다시 활성이 되면 장식이 멈춘 자리에서 이어진다. */
+	private long decorPaused;
+	/** 창이 비활성이 된 때 (장식 시계가 멈춘 때). */
+	private long inactiveSince;
+	/** 움직이지 않는 부분을 그려 둔 그림 (장치 화소), 그 열쇠, 그 안의 누를 자리와 초점. */
+	private transient BufferedImage layer;
+	private transient Object layerKey;
+	private transient List<Hit> layerHits = List.of();
+	private transient Rectangle layerFocus;
+	/** 시작 단추의 바탕(그라데이션 알약)을 장치 화소로 그려 둔 그림과 그 열쇠. */
+	private transient BufferedImage startSprite;
+	private transient Object startKey;
 
 	/**
 	 * 사람 대 AI·혼자 연습만 시작하는 메뉴(모래 모드의 시작은 무시하고, 저장 파일 없이 그린다). 다른 화면의 미리보기 도구가
@@ -257,7 +297,23 @@ final class MenuPanel extends JPanel {
 		addKeyListener(new KeyAdapter() {
 			@Override
 			public void keyPressed(KeyEvent e) {
-				press(e.getKeyCode());
+				int code = e.getKeyCode();
+				boolean repeat = !down.add(code);
+				if (repeat && (code == KeyEvent.VK_ENTER || code == KeyEvent.VK_SPACE)) {
+					return; // 누르고 있는 Enter·Space 의 자동 반복 (앞 화면에서 누른 것 포함): 판을 다시 시작하지 않는다
+				}
+				press(code, e.isShiftDown());
+			}
+
+			@Override
+			public void keyReleased(KeyEvent e) {
+				down.remove(e.getKeyCode());
+			}
+		});
+		addFocusListener(new FocusAdapter() {
+			@Override
+			public void focusLost(FocusEvent e) {
+				down.clear(); // 다른 화면·창에서 뗀 키는 받지 못한다
 			}
 		});
 		MouseAdapter mouse = new MouseAdapter() {
@@ -286,6 +342,8 @@ final class MenuPanel extends JPanel {
 					poke();
 				} else {
 					anim.stop();
+					layer = null; // 판 화면에 있는 동안 그림을 들고 있지 않는다 (돌아오면 한 번 다시 그린다)
+					startSprite = null;
 				}
 			}
 		});
@@ -308,6 +366,58 @@ final class MenuPanel extends JPanel {
 		modelsChecked = true;
 		poke();
 		repaint();
+	}
+
+	/**
+	 * 메뉴를 다시 보일 때 이미 눌려 있던 키 (TetrisApp 이 화면을 바꾸며 넘긴다). 결과 카드나 설정에서 Enter 로 "메뉴로" 를 고르고 계속
+	 * 누르고 있으면 운영체제의 자동 반복이 메뉴에 오는데, 그것을 시작으로 받지 않는다(떼었다 다시 누르면 받는다).
+	 */
+	void heldKeys(Collection<Integer> codes) {
+		down.addAll(codes);
+	}
+
+	/**
+	 * 창이 활성인지 알린다 (TetrisApp). 비활성이면 떨어지는 블록과 시작 단추의 숨 쉬는 빛이 그 자리에 멈추고 다시 그리기 타이머도
+	 * 멈춘다(옮겨 가던 꺾쇠와 눌림은 끝까지 간다). 다시 활성이 되면 멈춘 자리에서 이어서 움직인다.
+	 */
+	void windowActive(boolean active) {
+		if (active == windowActive) {
+			return;
+		}
+		long now = clock.getAsLong();
+		if (active) {
+			decorPaused += now - inactiveSince;
+		} else {
+			inactiveSince = now;
+		}
+		windowActive = active;
+		poke();
+	}
+
+	/**
+	 * 짧은 알림을 띄운다 (TetrisApp: 끝나지 않은 사람 대 AI 판을 떠난 뒤 "기권 · 패배로 기록했어요"). 시작 단추 오른쪽에
+	 * {@value #NOTICE_MS}ms 동안 보이고 끝의 {@value #NOTICE_FADE_MS}ms 에 옅어진다. 새 알림은 앞 알림을 바꾼다. 화면 스레드에서
+	 * 부른다.
+	 */
+	void notice(String text) {
+		noticeText = text;
+		noticeAt = clock.getAsLong();
+		poke();
+		repaint();
+	}
+
+	/** 지금 보이는 알림의 글, 없으면 null (시험). */
+	String noticeText() {
+		return noticeShowing(clock.getAsLong()) ? noticeText : null;
+	}
+
+	private boolean noticeShowing(long now) {
+		return noticeText != null && now - noticeAt >= 0 && now - noticeAt < NOTICE_MS;
+	}
+
+	/** 장식(떨어지는 블록, 숨 쉬는 빛)의 시계: 창이 비활성인 동안은 멈춘다. */
+	private long decorNow(long now) {
+		return (windowActive ? now : inactiveSince) - decorPaused;
 	}
 
 	/** 사람 대 AI 카드의 모델 상태. */
@@ -375,13 +485,20 @@ final class MenuPanel extends JPanel {
 
 	/** 키 하나 (화면 스레드). 시험은 직접 부른다. */
 	void press(int code) {
+		press(code, false);
+	}
+
+	/** 키 하나. Shift+Tab 은 위 줄로 (설정 화면과 같다). */
+	void press(int code, boolean shift) {
 		switch (code) {
 		case KeyEvent.VK_UP:
 			move(-1);
 			break;
 		case KeyEvent.VK_DOWN:
-		case KeyEvent.VK_TAB:
 			move(1);
+			break;
+		case KeyEvent.VK_TAB:
+			move(shift ? -1 : 1);
 			break;
 		case KeyEvent.VK_LEFT:
 			step(-1);
@@ -655,10 +772,11 @@ final class MenuPanel extends JPanel {
 		return save == null ? 1 : save.settings().effectsScale();
 	}
 
-	/** 지금 움직이는 것이 있는가: 떨어지는 블록(효과를 켰을 때), 옮겨 가는 꺾쇠, 눌린 시작 단추. */
+	/** 지금 움직이는 것이 있는가: 떨어지는 블록(효과를 켜고 창이 활성일 때), 옮겨 가는 꺾쇠, 눌린 시작 단추, 알림(옅어지고 사라진다). */
 	private boolean moving() {
 		long now = clock.getAsLong();
-		return effects() > 0 || now - bracketAt < Motion.SHORT || now - pressedAt < Motion.FAST;
+		return effects() > 0 && windowActive || now - bracketAt < Motion.SHORT || now - pressedAt < Motion.FAST
+				|| noticeShowing(now);
 	}
 
 	/** 움직일 것이 있으면 다시 그리기 타이머를 돌린다. 메뉴가 보일 때만. */
@@ -676,35 +794,126 @@ final class MenuPanel extends JPanel {
 
 	// ------------------------------------------------------------------ 그리기
 
+	/** 큰 카드와 그 테두리의 1 화소 바깥 (떨어지는 블록은 이 안에만, 가상 화면 좌표). */
+	private static final Area OUTSIDE_CARD;
+
+	static {
+		Area outside = new Area(new Rectangle(-W, -H, 3 * W, 3 * H));
+		outside.subtract(new Area(new RoundRectangle2D.Double(CARD_X - 1, CARD_Y - 1, CARD_W + 2, CARD_H + 2, 30, 30)));
+		OUTSIDE_CARD = outside;
+	}
+
 	@Override
 	protected void paintComponent(Graphics graphics) {
 		Graphics2D g = (Graphics2D) graphics.create();
 		Theme.antialias(g);
-		Theme.backgroundCached(g, getWidth(), getHeight());
 		double scale = Math.min(getWidth() / (double) W, getHeight() / (double) H);
 		AffineTransform t = new AffineTransform();
 		t.translate((getWidth() - W * scale) / 2, (getHeight() - H * scale) / 2);
 		t.scale(scale, scale);
 		toScreen = t;
-		g.transform(t);
 		hits.clear();
 		focusTarget = null;
 		long now = clock.getAsLong();
+		long decor = decorNow(now);
+		paintLayer(g, t); // 바탕, 제목, 큰 카드, 모드 카드, 모드마다 설정: 바뀔 때만 다시 그린 그림
+		g.transform(t);
 		if (effects() > 0) { // 떨어지는 블록은 큰 카드 밖에만 (카드가 반투명이라 비쳐 보이지 않게)
 			Shape clip = g.getClip();
-			Area outside = new Area(new Rectangle(-W, -H, 3 * W, 3 * H));
-			outside.subtract(new Area(new RoundRectangle2D.Double(CARD_X, CARD_Y, CARD_W, CARD_H, 28, 28)));
-			g.clip(outside);
-			MenuDecor.paintFalling(g, look(), now);
+			g.clip(OUTSIDE_CARD);
+			MenuDecor.paintFalling(g, look(), decor);
 			g.setClip(clip);
 		}
-		paintTitle(g);
 		paintLinks(g);
+		if (mode == Mode.VERSUS) {
+			paintModelStatus(g, CONTENT_X + CONTENT_W, OPTION_Y, decor);
+		}
+		paintStart(g, now, decor);
+		paintNotice(g, now);
+		paintKeys(g, 676);
+		paintStatus(g);
+		paintBrackets(g, now);
+		g.dispose();
+	}
+
+	/**
+	 * 움직이지 않는 부분의 그림을 다시 그려야 하는지 가리는 값들 (그림 크기·화소 안의 위치, 고른 것, 초점, 마우스, 설정, 기록: 고른
+	 * 난이도의 전적과 모래 모드).
+	 */
+	private record LayerKey(int w, int h, double scale, double fx, double fy, int panelW, int panelH, Mode mode,
+			int difficulty, int persona, int soloCap, int scheduler, int sandLevel, int aiSpeed, int focus, Hit hover,
+			UserSettings settings, PlayRecords.Versus versus, PlayRecords.Sand sand) {
+	}
+
+	/**
+	 * 움직이지 않는 부분(바탕, 제목, 큰 카드, 모드 카드, 지금 모드의 설정)을 그린다. 바뀐 것이 없으면 지난번에 장치 화소로 그려 둔 그림을
+	 * 붙이고, 그 안의 누를 자리와 초점도 그때 것을 쓴다. 그림은 같은 그리기를 정수 화소만큼만 옮겨 그린 것이라 바로 그린 것과 같다.
+	 * 떨어지는 블록은 이 부분(큰 카드와 제목)에 겹치지 않는다(MenuDecor 는 양옆 여백 x -56~236, 1044~1336 에만 그린다). 회전 같은
+	 * 이상한 변환이면 바로 그린다.
+	 */
+	private void paintLayer(Graphics2D g, AffineTransform view) {
+		AffineTransform dev = g.getTransform();
+		double s = dev.getScaleX();
+		if ((dev.getType() & ~(AffineTransform.TYPE_TRANSLATION | AffineTransform.TYPE_UNIFORM_SCALE)) != 0 || !(s > 0)
+				|| getWidth() <= 0 || getHeight() <= 0) {
+			paintStatic(g, view);
+			return;
+		}
+		int ox = (int) Math.floor(dev.getTranslateX());
+		int oy = (int) Math.floor(dev.getTranslateY());
+		double fx = dev.getTranslateX() - ox;
+		double fy = dev.getTranslateY() - oy;
+		int lw = (int) Math.ceil(getWidth() * s + fx);
+		int lh = (int) Math.ceil(getHeight() * s + fy);
+		LayerKey key = new LayerKey(lw, lh, s, fx, fy, getWidth(), getHeight(), mode, difficulty, persona, soloCap,
+				scheduler, sandLevel, aiSpeed(), focus, hover, save == null ? null : save.settings(), versusRecord(),
+				save == null ? null : save.records().sand());
+		if (layer == null || !key.equals(layerKey)) {
+			if (layer == null || layer.getWidth() != lw || layer.getHeight() != lh) {
+				layer = newLayer(lw, lh);
+			}
+			Graphics2D lg = layer.createGraphics();
+			lg.setRenderingHints(g.getRenderingHints());
+			lg.translate(fx, fy);
+			lg.scale(s, s);
+			paintStatic(lg, view);
+			lg.dispose();
+			layerHits = List.copyOf(hits);
+			layerFocus = focusTarget;
+			layerKey = key;
+		} else {
+			hits.addAll(layerHits);
+			focusTarget = layerFocus;
+		}
+		g.setTransform(new AffineTransform());
+		g.drawImage(layer, ox, oy, null);
+		g.setTransform(dev);
+	}
+
+	/** 그려 둘 그림 한 장: 화면과 같은 형식(가속되는 그림), 창에 붙지 않았으면(시험) 보통 그림. */
+	private BufferedImage newLayer(int w, int h) {
+		GraphicsConfiguration gc = getGraphicsConfiguration();
+		if (gc != null) {
+			try {
+				return gc.createCompatibleImage(w, h, Transparency.OPAQUE);
+			} catch (RuntimeException e) {
+				// 아래의 보통 그림
+			}
+		}
+		return new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+	}
+
+	/** 움직이지 않는 부분을 그대로 그린다 (그려 둘 그림에, 또는 바로). {@code view} 는 가상 화면 → 패널 좌표. */
+	private void paintStatic(Graphics2D g, AffineTransform view) {
+		Theme.backgroundCached(g, getWidth(), getHeight());
+		AffineTransform base = g.getTransform();
+		g.transform(view);
+		paintTitle(g);
 		Theme.card(g, CARD_X, CARD_Y, CARD_W, CARD_H, 28, Theme.withAlpha(Theme.SURFACE, 235), Theme.BORDER);
 		paintModes(g);
 		switch (mode) {
 		case VERSUS:
-			paintVersusOptions(g, now);
+			paintVersusOptions(g);
 			break;
 		case SOLO:
 			paintSoloOptions(g);
@@ -713,11 +922,7 @@ final class MenuPanel extends JPanel {
 			paintSandOptions(g);
 			break;
 		}
-		paintStart(g, now);
-		paintKeys(g, 676);
-		paintStatus(g);
-		paintBrackets(g, now);
-		g.dispose();
+		g.setTransform(base);
 	}
 
 	/** 제목: Barlow Condensed Black 72, 자간 0.04em, BATTLE 은 P1 → 보라 그라데이션 (SPEC V2·V13). */
@@ -839,13 +1044,18 @@ final class MenuPanel extends JPanel {
 	private void paintSandIcon(Graphics2D g, int x, int y) {
 		Theme.card(g, x, y, 28, 56, 6, Theme.BOARD, Theme.BORDER);
 		ColorPalettes.Look look = look();
+		SandColor[] colors = SandColor.values();
+		Color[][] shades = new Color[SandRules.COLORS][]; // 색 띠마다 {보통, 밝게, 어둡게}: 알갱이마다 만들지 않는다
+		for (int b = 0; b < shades.length; b++) {
+			Color c = look.sand(colors[b].code());
+			shades[b] = new Color[] { c, Theme.mix(c, Color.WHITE, 0.12), Theme.mix(c, Color.BLACK, 0.12) };
+		}
 		int[] heights = { 9, 10, 12, 13, 14, 13, 12, 11, 10, 11, 12, 13 }; // 2 화소 알갱이 열마다 높이
 		for (int col = 0; col < heights.length; col++) {
 			for (int r = 0; r < heights[col]; r++) {
 				int band = (r + (col / 4)) / 4 % SandRules.COLORS; // 비스듬한 색 띠
 				int noise = (col * 7 + r * 13) % 5;
-				Color c = look.sand(SandColor.values()[band].code());
-				g.setColor(noise == 0 ? Theme.mix(c, Color.WHITE, 0.12) : noise == 1 ? Theme.mix(c, Color.BLACK, 0.12) : c);
+				g.setColor(shades[band][noise == 0 ? 1 : noise == 1 ? 2 : 0]);
 				g.fillRect(x + 2 + col * 2, y + 52 - (r + 1) * 2, 2, 2);
 			}
 		}
@@ -863,13 +1073,12 @@ final class MenuPanel extends JPanel {
 
 	// ------------------------------------------------------------------ 모드마다 설정
 
-	/** 사람 대 AI: 첫 줄 난이도(오른쪽 위에 모델 상태), 둘째 줄 왼쪽 AI 속도, 오른쪽 페르소나. */
-	private void paintVersusOptions(Graphics2D g, long now) {
+	/** 사람 대 AI: 첫 줄 난이도(오른쪽 위의 모델 상태는 프레임마다 따로 그린다), 둘째 줄 왼쪽 AI 속도, 오른쪽 페르소나. */
+	private void paintVersusOptions(Graphics2D g) {
 		List<AiCatalog.Difficulty> ds = catalog.difficulties();
 		int x = CONTENT_X;
 		int y = OPTION_Y;
 		label(g, "난이도", x, y, focus == ROW_LEVEL);
-		paintModelStatus(g, x + CONTENT_W, y, now);
 		pills(g, names(ds), x, y + 14, CONTENT_W, 42, difficulty, ROW_LEVEL, Theme.ACCENT, 16);
 		AiCatalog.Difficulty d = ds.get(difficulty);
 		g.setFont(Theme.font(15, false));
@@ -877,13 +1086,48 @@ final class MenuPanel extends JPanel {
 		g.drawString(d.description().isEmpty() ? " " : d.description(), x, y + 82);
 		g.setFont(Theme.font(12, true));
 		g.setColor(Theme.LABEL);
-		Theme.right(g, "AI 학습량", x + CONTENT_W, y + 82);
+		Theme.right(g, "AI 실력", x + CONTENT_W, y + 82);
 		strengthBar(g, x, y + 94, CONTENT_W, difficulty, ds.size());
 		paintAiSpeed(g, x, y + ROW2, d);
 		paintPersonaRow(g, PERSONA_X, y + ROW2, PERSONA_W, difficulty, persona, Theme.P2, 42, 16);
+		String record = versusRecordLine();
+		if (record != null) { // 시작 단추 왼쪽 빈 곳 (x 150~470), 단추 글자와 같은 높이쯤
+			g.setFont(Theme.font(13, false));
+			g.setColor(Theme.LABEL);
+			g.drawString(record, x, START_Y + 32);
+		}
 	}
 
-	/** 오른쪽 위의 모델 상태 한 줄: 점(불러오는 중은 숨 쉬듯)과 짧은 글. */
+	/** 고른 난이도의 전적 (저장 파일이 없으면 null). */
+	private PlayRecords.Versus versusRecord() {
+		return save == null ? null : save.records().versus(catalog.difficulties().get(difficulty).id());
+	}
+
+	/** 사람 대 AI 카드의 시작 단추 왼쪽에 보일 고른 난이도의 전적 한 줄({@link #recordLine}), 없으면 null. */
+	String versusRecordLine() {
+		PlayRecords.Versus v = versusRecord();
+		return v == null ? null : recordLine(v);
+	}
+
+	/**
+	 * 전적 한 줄: "전적 3승 2패 · 최고 3연승". 무승부가 있으면 패 다음에 "· 1무", 이긴 적이 없으면 연승은 뺀다. 한 판도 없으면 null
+	 * (그리지 않는다). 기권은 패로 센다({@link PlayRecords.Outcome#LOSS}).
+	 */
+	static String recordLine(PlayRecords.Versus v) {
+		if (v.games() == 0) {
+			return null;
+		}
+		StringBuilder s = new StringBuilder("전적 ").append(v.wins()).append("승 ").append(v.losses()).append('패');
+		if (v.draws() > 0) {
+			s.append(" · ").append(v.draws()).append('무');
+		}
+		if (v.bestStreak() > 0) {
+			s.append(" · 최고 ").append(v.bestStreak()).append("연승");
+		}
+		return s.toString();
+	}
+
+	/** 오른쪽 위의 모델 상태 한 줄: 점(불러오는 중은 숨 쉬듯, 장식 시계 {@code now})과 짧은 글. */
 	private void paintModelStatus(Graphics2D g, int right, int baseline, long now) {
 		ModelStatus st = modelStatus();
 		g.setFont(Theme.font(13, true));
@@ -927,8 +1171,8 @@ final class MenuPanel extends JPanel {
 		Theme.Type.NUMERIC.draw(g, speed + "%", 26, r.getCenterX(), r.y + 31, Theme.Align.CENTER);
 		String now = SettingsPanel.seconds(SettingsPanel.pieceMs(d, speed));
 		String base = SettingsPanel.seconds(SettingsPanel.pieceMs(d, UserSettings.DEFAULT_AI_SPEED));
-		String hint = speed == UserSettings.DEFAULT_AI_SPEED ? "난이도 그대로 · 블록마다 약 " + now + "초"
-				: "블록마다 약 " + now + "초 (처음 " + base + "초)";
+		String hint = speed == UserSettings.DEFAULT_AI_SPEED ? "블록마다 약 " + now + "초 (기본)"
+				: "블록마다 약 " + now + "초 (기본 " + base + "초)";
 		g.setFont(Theme.font(13, false));
 		g.setColor(Theme.LABEL);
 		g.drawString(hint, x, y + 14 + 42 + 22);
@@ -1009,6 +1253,13 @@ final class MenuPanel extends JPanel {
 		g.drawString(what[scheduler], x, py + 78);
 	}
 
+	/**
+	 * 모래 모드의 짧은 규칙 셋: 끝나는 조건(판의 점선, 도움말·판 옆 목표 카드와 같은 말), 지우기(sand-0.3: 양쪽 벽을 이은 덩어리가
+	 * 칸 한 줄 분량 640알 이상이어야 사라진다, 판 옆 목표 카드와 같은 말), 콤보 배율(판 옆 카드의 이름).
+	 */
+	static final String[] SAND_RULES = { "모래가 점선 위까지 쌓이면 끝나요", "같은 색 모래로 양쪽 벽을 두툼하게 이으면 사라져요",
+			"연달아 지우면 콤보 배율이 ×" + SandRules.MAX_MULTIPLIER + "까지 올라요" };
+
 	/** 모래 모드: 시작 단계, 최고 점수, 짧은 규칙 셋. */
 	private void paintSandOptions(Graphics2D g) {
 		int x = CONTENT_X;
@@ -1050,8 +1301,7 @@ final class MenuPanel extends JPanel {
 		// 규칙 셋: 작은 그림 + 한 줄
 		int ry = y + ROW2;
 		label(g, "이렇게 해요", x, ry, false);
-		String[] rules = { "블록이 내려앉으면 모래로 부서져요", "같은 색 모래로 왼쪽 벽과 오른쪽 벽을 이으면 사라져요",
-				"연달아 지우면 점수 배율이 ×" + SandRules.MAX_MULTIPLIER + "까지 올라요" };
+		String[] rules = SAND_RULES;
 		ColorPalettes.Look look = look();
 		for (int i = 0; i < rules.length; i++) {
 			int ly = ry + 34 + i * 30;
@@ -1064,7 +1314,7 @@ final class MenuPanel extends JPanel {
 			g.setColor(Theme.TEXT_DIM);
 			g.drawString(rules[i], x + 30, ly);
 		}
-		// 둘째 규칙의 그림: 같은 색 띠가 양쪽 벽을 잇는다
+		// 둘째 규칙의 그림: 두툼한 같은 색 띠가 양쪽 벽을 잇는다
 		SandPanel.paintSpanPicture(g, look, bx + 20, ry + 2, bw - 40, 92);
 	}
 
@@ -1119,7 +1369,7 @@ final class MenuPanel extends JPanel {
 	/** 모래 모드의 진한 주황 (시작 단추와 고른 알약의 그라데이션 끝). */
 	private static final Color SAND_DEEP = new Color(0xD0623A);
 
-	/** 난이도가 오를수록 차는 막대 (학습량과 속도). */
+	/** 난이도가 오를수록 차는 막대 (AI 실력: 학습한 모델, 내다보기, 속도를 합친 것). */
 	private static void strengthBar(Graphics2D g, int x, int y, int width, int level, int levels) {
 		int gap = width >= 300 ? 6 : 4;
 		int w = (width - gap * (levels - 1)) / levels;
@@ -1130,24 +1380,32 @@ final class MenuPanel extends JPanel {
 		}
 	}
 
-	/** 시작 단추: 누르면 0.1초 동안 0.97 배, 초점이 있으면 빛이 0.5 Hz 로 숨 쉰다(0.5 ↔ 0.8, 효과 세기만큼). */
-	private void paintStart(Graphics2D g, long now) {
+	/**
+	 * 시작 단추: 누르면 0.1초 동안 0.97 배, 초점이 있으면 빛이 0.5 Hz 로 숨 쉰다(0.5 ↔ 0.8, 효과 세기만큼, 장식 시계 {@code decor}).
+	 * 바탕의 그라데이션 알약은 프레임마다 그리므로 그려 둔 그림을 붙인다({@link #fillStartCached}).
+	 */
+	private void paintStart(Graphics2D g, long now, long decor) {
 		Rectangle r = new Rectangle(W / 2 - 150, START_Y, 300, 54);
 		boolean hov = hover != null && hover.row() == ROW_START;
 		boolean foc = focus == ROW_START;
 		AffineTransform at = g.getTransform();
-		if (now - pressedAt < Motion.FAST) {
+		boolean pressed = now - pressedAt < Motion.FAST;
+		if (pressed) {
 			g.translate(r.getCenterX(), r.getCenterY());
 			g.scale(0.97, 0.97);
 			g.translate(-r.getCenterX(), -r.getCenterY());
 		}
 		Color from = mode == Mode.VERSUS ? Theme.ACCENT : mode == Mode.SAND ? new Color(0xE58A2C) : mode.accent;
 		Color to = mode == Mode.SAND ? SAND_DEEP : Theme.ACCENT_2;
-		g.setPaint(new GradientPaint(r.x, r.y, from, r.x + r.width, r.y + r.height, to));
-		g.fill(new RoundRectangle2D.Double(r.x, r.y, r.width, r.height, 27, 27));
+		RoundRectangle2D.Double pill = new RoundRectangle2D.Double(r.x, r.y, r.width, r.height, 27, 27);
+		GradientPaint paint = new GradientPaint(r.x, r.y, from, r.x + r.width, r.y + r.height, to);
+		if (pressed || !fillStartCached(g, pill, paint)) { // 눌려 작아지는 0.1초는 바로 그린다
+			g.setPaint(paint);
+			g.fill(pill);
+		}
 		if (foc || hov) {
 			double m = Math.min(1.5, effects());
-			double strength = foc ? 0.65 + 0.15 * m * (2 * Motion.pulse(now, 0.5) - 1) : 0.8;
+			double strength = foc ? 0.65 + 0.15 * m * (2 * Motion.pulse(decor, 0.5) - 1) : 0.8;
 			Theme.glow(g, r.x, r.y, r.width, r.height, 27, mode == Mode.SAND ? Theme.SAND : Theme.ACCENT_2, strength);
 		}
 		g.setFont(Theme.font(21, true));
@@ -1165,7 +1423,84 @@ final class MenuPanel extends JPanel {
 		}
 	}
 
-	/** 아래 키 안내: 판에서 쓰는 지금 키 (설정 화면·도움말과 같은 이름, {@link KeyAction#label()}). */
+	/**
+	 * 시작 단추 오른쪽의 알림({@link #notice}): 설정 화면의 알림과 같은 모양(옅은 색 알약, 점, 글)으로 오른쪽 끝을 내용의 오른쪽 끝에
+	 * 맞추고, 끝의 {@value #NOTICE_FADE_MS}ms 에 옅어진다.
+	 */
+	private void paintNotice(Graphics2D g, long now) {
+		if (!noticeShowing(now)) {
+			return;
+		}
+		long left = NOTICE_MS - (now - noticeAt);
+		float alpha = left < NOTICE_FADE_MS ? left / (float) NOTICE_FADE_MS : 1f;
+		Composite old = g.getComposite();
+		g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, Math.max(0f, Math.min(1f, alpha))));
+		g.setFont(Theme.font(14, true));
+		int w = g.getFontMetrics().stringWidth(noticeText) + 48;
+		int h = 30;
+		int x = CONTENT_X + CONTENT_W - w;
+		int y = START_Y + (54 - h) / 2; // 시작 단추(높이 54)와 가운데를 맞춘다
+		Color c = Theme.P1;
+		Theme.card(g, x, y, w, h, h, Theme.withAlpha(c, 34), Theme.withAlpha(c, 150));
+		g.setColor(c);
+		g.fill(new Ellipse2D.Double(x + 14, y + 11, 8, 8));
+		g.setColor(Theme.TEXT);
+		g.drawString(noticeText, x + 30, y + 20);
+		g.setComposite(old);
+	}
+
+	/** 시작 단추 바탕의 그림을 다시 그려야 하는지 가리는 값들 (모드의 색, 화소 안의 위치, 배율, 그림 크기). */
+	private record StartKey(Mode mode, double fx, double fy, double scale, int w, int h) {
+	}
+
+	/**
+	 * 시작 단추의 바탕을 장치 화소로 그려 둔 그림으로 붙인다(프레임마다 그리는 큰 안티앨리어싱 도형을 줄인다). 그림은 같은 도형·칠·변환을
+	 * 정수 화소만큼만 옮겨 그린 것이라 바로 그린 것과 같다(합성의 반올림만큼). 모드·창 크기가 바뀌면 다시 그린다. 회전 같은 변환이나 다른
+	 * 합성이면 false (부르는 쪽이 바로 그린다).
+	 */
+	private boolean fillStartCached(Graphics2D g, RoundRectangle2D shape, GradientPaint paint) {
+		AffineTransform t = g.getTransform();
+		double s = t.getScaleX();
+		if ((t.getType() & ~(AffineTransform.TYPE_TRANSLATION | AffineTransform.TYPE_UNIFORM_SCALE)) != 0 || !(s > 0)
+				|| !(g.getComposite() instanceof AlphaComposite ac) || ac.getRule() != AlphaComposite.SRC_OVER) {
+			return false;
+		}
+		double left = shape.getX() * s + t.getTranslateX();
+		double top = shape.getY() * s + t.getTranslateY();
+		int ox = (int) Math.floor(left) - 1;
+		int oy = (int) Math.floor(top) - 1;
+		int w = (int) Math.ceil((shape.getX() + shape.getWidth()) * s + t.getTranslateX()) + 1 - ox;
+		int h = (int) Math.ceil((shape.getY() + shape.getHeight()) * s + t.getTranslateY()) + 1 - oy;
+		if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
+			return false;
+		}
+		StartKey key = new StartKey(mode, left - Math.floor(left), top - Math.floor(top), s, w, h);
+		if (startSprite == null || !key.equals(startKey)) {
+			BufferedImage img = Fx.sprite(g, w, h);
+			Graphics2D sg = img.createGraphics();
+			sg.setRenderingHints(g.getRenderingHints());
+			AffineTransform shifted = AffineTransform.getTranslateInstance(-ox, -oy);
+			shifted.concatenate(t);
+			sg.setTransform(shifted);
+			sg.setPaint(paint);
+			sg.fill(shape);
+			sg.dispose();
+			startSprite = img;
+			startKey = key;
+		}
+		g.setTransform(new AffineTransform());
+		g.drawImage(startSprite, ox, oy, null);
+		g.setTransform(t);
+		return true;
+	}
+
+	/** 아래 키 안내의 머리말: 메뉴의 키가 아니라 판에서 쓰는 키라는 것. */
+	static final String KEYS_HEAD = "게임 키";
+
+	/**
+	 * 아래 키 안내: 판에서 쓰는 지금 키 (설정 화면·도움말과 같은 이름, {@link KeyAction#label()}). 맨 앞의 머리말("게임 키")이 메뉴의
+	 * 키가 아님을 알린다(메뉴에서 Esc 는 아무것도 하지 않는다).
+	 */
 	private void paintKeys(Graphics2D g, int y) {
 		KeyBindings k = keyBindings();
 		String[][] keys = { { k.describe(KeyAction.MOVE_LEFT, 1) + " " + k.describe(KeyAction.MOVE_RIGHT, 1), "이동" },
@@ -1182,7 +1517,7 @@ final class MenuPanel extends JPanel {
 		while (true) {
 			g.setFont(Theme.font(px, true));
 			FontMetrics fm = g.getFontMetrics();
-			total = -22;
+			total = fm.stringWidth(KEYS_HEAD) + 16 - 22;
 			for (String[] kk : keys) {
 				total += fm.stringWidth(kk[0]) + 16 + 6 + fm.stringWidth(kk[1]) + 22;
 			}
@@ -1193,6 +1528,9 @@ final class MenuPanel extends JPanel {
 		}
 		FontMetrics fm = g.getFontMetrics();
 		int x = (W - total) / 2;
+		g.setColor(Theme.LABEL);
+		g.drawString(KEYS_HEAD, x, y);
+		x += fm.stringWidth(KEYS_HEAD) + 16;
 		for (String[] kk : keys) {
 			int kw = fm.stringWidth(kk[0]) + 16;
 			Theme.card(g, x, y - 17, kw, 24, 8, Theme.SURFACE, Theme.BORDER);

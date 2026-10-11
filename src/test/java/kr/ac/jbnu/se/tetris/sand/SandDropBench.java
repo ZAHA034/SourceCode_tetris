@@ -19,9 +19,11 @@ import kr.ac.jbnu.se.tetris.core.TimedPlayer.Input;
  * 53·58번. 모래가 45° 로 흘러 블록 하나가 더미 겉면을 얇게 덮으며 양쪽 벽을 이었다). sand-0.2(63°)에서는 모두 진다: 1 단계
  * 57~91초(평균 63초), 5 단계 45~80초(평균 52초), 지우기는 판당 0~14번이다.
  * <p>
- * 실행 (시험 클래스까지 빌드한 뒤, Windows 는 경로 구분이 {@code ;}):
+ * 실행: {@code gradlew sandDropBench --args="1,5 8 600 4 150"}, 또는 (시험 클래스까지 빌드한 뒤, Windows 는 경로 구분이
+ * {@code ;}):
+ *
  * <pre>
- * java -cp build/classes/java/main;build/classes/java/test kr.ac.jbnu.se.tetris.sand.SandDropBench [시작 단계] [판 수] [초] [스레드] [지연 ms]
+ * java -Djava.awt.headless=true -Dtetris.sound=off -Dtetris.config=off -Dtetris.records=off -Dstdout.encoding=UTF-8 -cp build/classes/java/main;build/classes/java/test kr.ac.jbnu.se.tetris.sand.SandDropBench [시작 단계] [판 수] [초] [스레드] [지연 ms]
  * </pre>
  * 시작 단계는 {@code 1,5} 나 {@code 1-10} 처럼 쓴다. 기본은 {@code 1,5} 단계, 단계마다 8판, 600초, 스레드 4, 지연 150ms. 시드는
  * {@code 990001} 부터({@code SandAiBench} 와 같다). 같은 인자면 언제나 같은 결과다.

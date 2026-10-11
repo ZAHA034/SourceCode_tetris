@@ -18,22 +18,28 @@ import kr.ac.jbnu.se.tetris.settings.SaveData;
 /**
  * 모래 화면을 창 없이 그림 파일로 그린다 (모래 화면 확인용, runs/quality/SPEC.md V14). {@code build/screens-sand/} 에 창 크기
  * 1280 × 720 과 1920 × 1080 의 PNG 를 남긴다. 시계는 정해 넘기므로(판이 끝난 뒤의 움직임, 카운트다운, 일시정지 카드) 언제
- * 돌려도 같은 그림이다. 저장 파일은 메모리에만 두고(사용자 폴더를 읽거나 쓰지 않는다) 소리는 내지 않는다.
+ * 돌려도 같은 그림이다. 저장 파일은 메모리에만 두고(사용자 폴더를 읽거나 쓰지 않는다) 소리는 내지 않는다. IDE 에서 바로
+ * 돌려도 그렇게 되도록 시작할 때 {@code TestSandbox.apply()} 를 부른다(창 없음, 소리·설정 폴더·사람 판 기록 끔).
  * <ul>
  * <li>{@code start}: 시작 카운트다운 "3", {@code go}: "GO!"</li>
  * <li>판 도중 (모래 AI 상급이 둔다): {@code play}, 지우기의 반짝임 {@code clear}, 사라질 때의 조각과 점수 {@code burst}, 단계
  * 오름 {@code levelup}, 같은 지우기를 색약 색상·무늬로 {@code colorblind}, 효과를 끄고 {@code effects-off}, 번쩍임 줄이기로
  * {@code calm}</li>
  * <li>떨어지는 블록: 소프트드롭 꼬리 {@code softdrop}, 하드드롭 꼬리와 튕김 {@code harddrop}</li>
+ * <li>얇은 띠 (sand-0.3, 아무것도 누르지 않는 판 시드 990001 의 114.4초에 블록 하나가 더미 겉면을 덮어 양쪽 벽을 잇는다):
+ * 표시가 다 들어온 {@code thin}, 효과를 끄고 {@code thin-effects-off}, 번쩍임 줄이기로 {@code thin-calm}</li>
  * <li>일시정지 {@code pause}, 계속하며 카드가 걷히는 순간 {@code resume}</li>
- * <li>끝 (블록이 나오고 150ms 뒤 하드드롭만 하는 손으로 일부러 진다): 위험 {@code danger}, 다음 블록이 모래를 기다림
- * {@code waiting}, 회색으로 바뀌는 판 {@code over}, 새 기록 결과 카드 {@code result}, 같은 판 다시를 고른 결과 카드
- * {@code result-same}</li>
+ * <li>끝 (블록이 나오고 150ms 뒤 하드드롭만 하는 손으로 일부러 진다): 위험 {@code danger}, 다음 블록이 0.9초 넘게 모래를
+ * 기다림(흐린 블록과 "모래가 비켜나면 나와요") {@code waiting}, 회색으로 바뀌는 판 {@code over}, 새 기록 결과 카드
+ * {@code result}, 같은 판 다시를 고른 결과 카드 {@code result-same}</li>
  * </ul>
- * 실행 (시험 클래스까지 빌드한 뒤, Windows 는 경로 구분이 {@code ;}):
+ * 실행: {@code gradlew sandScreens}, 또는 시험 클래스까지 빌드한 뒤 시험 실행 경로(Gradle 의 test runtimeClasspath: 빌드한
+ * 클래스·자원과 의존 jar, Windows 는 경로 구분이 {@code ;})로 돌린다. 시작할 때 부르는 {@code TestSandbox} 가 JUnit 의
+ * {@code LauncherSessionListener} 를 구현하므로 경로에 JUnit jar 가 없으면 {@code NoClassDefFoundError} 로 멈춘다(빌드한 클래스
+ * 폴더만으로는 안 된다):
  *
  * <pre>
- * java -Djava.awt.headless=true -Dtetris.sound=off -Dtetris.config=off -Dstdout.encoding=UTF-8 -cp build/classes/java/main;build/classes/java/test;build/resources/main kr.ac.jbnu.se.tetris.ui.SandScreens [폴더]
+ * java -Djava.awt.headless=true -Dtetris.sound=off -Dtetris.config=off -Dtetris.records=off -Dstdout.encoding=UTF-8 -cp &lt;시험 실행 경로&gt; kr.ac.jbnu.se.tetris.ui.SandScreens [폴더]
  * </pre>
  */
 public final class SandScreens {
@@ -46,6 +52,7 @@ public final class SandScreens {
 	}
 
 	public static void main(String[] args) {
+		kr.ac.jbnu.se.tetris.TestSandbox.apply(); // IDE 에서 바로 돌려도 창·소리·사용자 설정 폴더·사람 판 기록을 건드리지 않게
 		int code = 1;
 		try {
 			run(new File(args.length > 0 ? args[0] : "build/screens-sand"));
@@ -53,7 +60,7 @@ public final class SandScreens {
 		} catch (Throwable t) {
 			t.printStackTrace();
 		} finally {
-			// 패널의 다시 그리기 타이머가 AWT 스레드를 살려 두므로 직접 끝낸다
+			// 창에 붙지 않은 패널은 다시 그리기 타이머를 켜지 않지만, 그리기가 띄운 AWT 스레드가 남을 수 있으므로 직접 끝낸다
 			System.exit(code);
 		}
 	}
@@ -74,6 +81,7 @@ public final class SandScreens {
 		start(out);
 		play(out);
 		drops(out);
+		thin(out);
 		end(out);
 		System.out.println("모래 화면 그림: " + out.getAbsolutePath());
 	}
@@ -180,6 +188,34 @@ public final class SandScreens {
 		shoot(panel, out, "harddrop"); // 하드드롭 0.03초 뒤: 꼬리와 튕김
 	}
 
+	// ------------------------------------------------------------------ 얇은 띠
+
+	private static void thin(File out) throws Exception {
+		SaveData save = SaveData.inMemory();
+		SandSession s = new SandSession(new SandGame(990_001L, 1, 0), save, x -> {
+		}, () -> 0L);
+		SandPanel panel = new SandPanel(new Nothing(), save);
+		SandPanel off = new SandPanel(new Nothing(), settings(u -> u.withEffects(0)));
+		SandPanel calm = new SandPanel(new Nothing(), settings(u -> u.withCalmFlash(true)));
+		for (SandPanel p : new SandPanel[] { panel, off, calm }) {
+			p.setSession(s);
+		}
+		long since = -1;
+		while (!s.over() && s.game().time() < 200_000) { // 아무것도 누르지 않는다
+			s.advance(null, false);
+			if (since < 0 && s.game().thinGrains() > 0) {
+				since = s.game().time();
+			}
+			if (since >= 0 && s.game().time() == since + 600) {
+				break;
+			}
+		}
+		shoot(panel, out, "thin");
+		shoot(off, out, "thin-effects-off");
+		shoot(calm, out, "thin-calm");
+		System.out.println("얇은 띠 " + since + "ms 부터: 알갱이 " + s.game().thinGrains() + ", 지움 " + s.game().clears());
+	}
+
 	// ------------------------------------------------------------------ 위험, 기다림, 끝, 결과
 
 	private static void end(File out) throws Exception {
@@ -214,7 +250,8 @@ public final class SandScreens {
 				danger = true;
 			}
 			if (!waiting && !g.over() && g.waiting() && g.time() > 30_000) {
-				for (int t = 0; t < 60 && g.waiting(); t++) {
+				// 0.9초 넘게 기다리는 순간 (안내 꼬리표는 0.6초부터 0.15초에 걸쳐 들어온다). 블록이 없는 동안이라 손은 할 일이 없다
+				while (g.waiting() && SandPanel.waitedMs(g) < SandPanel.WAIT_HINT_MS + 300) {
 					s.advance(null, false);
 				}
 				if (g.waiting()) {

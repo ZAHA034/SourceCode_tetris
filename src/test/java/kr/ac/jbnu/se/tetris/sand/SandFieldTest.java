@@ -1,9 +1,12 @@
 package kr.ac.jbnu.se.tetris.sand;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Arrays;
 
 import org.junit.jupiter.api.Test;
 
@@ -13,8 +16,9 @@ import kr.ac.jbnu.se.tetris.core.PieceType;
 import kr.ac.jbnu.se.tetris.core.SplitMix64;
 
 /**
- * 모래 물리(규칙 sand-0.2), 지우기, 정착 검사, 블록과의 경계 (package-info 2, 4, 5, 7장). 기대값은 모두 작은 판에서 손으로
- * 계산했다.
+ * 모래 물리(sand-0.2 부터), 지우기와 지우기 문턱(sand-0.3), 정착 검사, 블록과의 경계 (package-info 2, 4, 5, 7장). 기대값은 모두
+ * 작은 판에서 손으로 계산했다. 글자 판과 크기만 주고 만든 판은 지우기 문턱이 0 이라 작은 띠도 지운다. 문턱은 게임 판
+ * ({@link SandField#standard})에서 따로 본다.
  * <p>
  * 물리 난수는 {@code SplitMix64(0)} 이다. RULES 5.1 의 검증값대로 처음 출력은 0x...CDAF(홀수), 다음은 0x...65F4(짝수)라서
  * 양쪽 대각선이 모두 빌 때 처음에는 오른쪽({@code nextInt(2) = 1}), 다음에는 왼쪽(0)으로 간다.
@@ -478,6 +482,100 @@ class SandFieldTest {
 		assertEquals(1, f.step(null));
 		assertEquals(text("....", "...B", "BBB.", "GYGY"), f.toText());
 		assertEquals(4, f.markSpans().length, "떨어진 B 가 (2,2) 와 대각선으로 이어져 왼쪽 벽부터 오른쪽 벽까지 닿는다");
+	}
+
+	/**
+	 * 게임 판의 맨 아래 세 행(240알)과 그 위 행 왼쪽 16알을 파랑으로 채운다: 블록 하나 분량(256알)이 양쪽 벽을 잇는 얇은 띠.
+	 *
+	 * @return 띠 알갱이의 자리 (오름차순)
+	 */
+	private static int[] onePieceBand(SandField f) {
+		int w = SandRules.WIDTH;
+		int h = SandRules.HEIGHT;
+		int[] cells = new int[SandRules.PIECE_GRAINS];
+		int n = 0;
+		for (int y = h - 4; y < h; y++) {
+			for (int x = 0; x < w; x++) {
+				if (y > h - 4 || x < 16) {
+					f.set(y, x, Grain.of(SandColor.BLUE, 0, 0, 0));
+					cells[n++] = y * w + x;
+				}
+			}
+		}
+		assertEquals(cells.length, n);
+		return cells;
+	}
+
+	/**
+	 * 지우기 문턱 (규칙 sand-0.3): 게임 판은 양쪽 벽을 이은 덩어리라도 알갱이가 640(칸 한 줄)보다 적으면 지우지 않고 얇은 띠로
+	 * 적어 둔다. 블록 하나 분량(256알)의 띠는 그대로 남는다. 크기만 주고 만든 판(문턱 0)에서는 같은 띠를 지운다(sand-0.2 와 같다).
+	 */
+	@Test
+	void theGameFieldKeepsAOnePieceBandAndListsItAsThin() {
+		SandField f = SandField.standard(1);
+		assertEquals(SandRules.MIN_CLEAR_GRAINS, f.minClear());
+		int[] band = onePieceBand(f);
+		assertEquals(0, f.markSpans().length, "256알은 640알보다 적어 지우지 않는다");
+		assertEquals(0, f.flashing());
+		assertEquals(SandRules.PIECE_GRAINS, f.count());
+		assertEquals(SandRules.PIECE_GRAINS, f.thinCount());
+		int[] thin = new int[f.thinCount()];
+		f.copyThin(thin);
+		Arrays.sort(thin);
+		assertArrayEquals(band, thin, "얇은 띠로 적힌 알갱이가 그 띠다");
+		for (int y = SandRules.HEIGHT - 3; y < SandRules.HEIGHT; y++) {
+			f.set(y, 40, Grain.of(SandColor.RED, 0, 0, 0)); // 40 열에서 띠를 끊는다
+		}
+		assertEquals(0, f.markSpans().length);
+		assertEquals(0, f.thinCount(), "다시 검사하면 지금 판의 얇은 띠만 남는다");
+
+		SandField old = new SandField(SandRules.WIDTH, SandRules.HEIGHT, new SplitMix64(1));
+		assertEquals(0, old.minClear());
+		onePieceBand(old);
+		assertEquals(SandRules.PIECE_GRAINS, old.markSpans().length, "문턱 0 이면 크기와 상관없이 지운다");
+		assertEquals(0, old.thinCount());
+	}
+
+	/** 문턱 경계: 양쪽 벽을 이은 639알은 남고, 한 알을 더해 640알이 되면 지운다. */
+	@Test
+	void sixHundredFortyGrainsClearAndOneLessStays() {
+		SandField f = SandField.standard(1);
+		int w = SandRules.WIDTH;
+		int h = SandRules.HEIGHT;
+		for (int y = h - SandRules.GRAIN; y < h; y++) {
+			for (int x = 0; x < w; x++) {
+				if (y != h - SandRules.GRAIN || x != w / 2) {
+					f.set(y, x, Grain.of(SandColor.GREEN, 0, 0, 0));
+				}
+			}
+		}
+		assertEquals(SandRules.MIN_CLEAR_GRAINS - 1, f.count());
+		assertEquals(0, f.markSpans().length);
+		assertEquals(SandRules.MIN_CLEAR_GRAINS - 1, f.thinCount());
+		f.set(h - SandRules.GRAIN, w / 2, Grain.of(SandColor.GREEN, 0, 0, 0));
+		assertEquals(SandRules.MIN_CLEAR_GRAINS, f.markSpans().length, "칸 한 줄(640알)이면 지운다");
+		assertEquals(0, f.thinCount(), "지울 덩어리는 얇은 띠가 아니다");
+		assertEquals(SandRules.MIN_CLEAR_GRAINS, f.flashing());
+	}
+
+	/** 복사본은 지우기 문턱과 마지막으로 찾은 얇은 띠까지 옮겨 받는다(AI 가 게임과 같은 규칙으로 시뮬레이션한다). */
+	@Test
+	void copiesCarryTheThresholdAndTheThinBands() {
+		SandField f = SandField.standard(1);
+		onePieceBand(f);
+		f.markSpans();
+		SandField c = f.copy();
+		assertEquals(SandRules.MIN_CLEAR_GRAINS, c.minClear());
+		assertEquals(SandRules.PIECE_GRAINS, c.thinCount());
+		SandField reused = new SandField(SandRules.WIDTH, SandRules.HEIGHT, new SplitMix64(5));
+		reused.copyFrom(f);
+		assertEquals(SandRules.MIN_CLEAR_GRAINS, reused.minClear());
+		assertEquals(SandRules.PIECE_GRAINS, reused.thinCount());
+		assertEquals(0, reused.markSpans().length, "옮겨 받은 문턱으로 검사한다");
+		SandField blank = SandField.standard(new SplitMix64(0));
+		assertEquals(0, blank.count());
+		assertEquals(SandRules.MIN_CLEAR_GRAINS, blank.minClear(), "AI 가 쓰는 빈 게임 판도 같은 문턱");
+		assertThrows(IllegalArgumentException.class, () -> new SandField(4, 4, new SplitMix64(0), -1));
 	}
 
 	// ------------------------------------------------------------------ 정착

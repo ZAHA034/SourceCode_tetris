@@ -337,7 +337,7 @@ class FixtureFileTest(unittest.TestCase):
         self.assertEqual(h["type"], "winprob_calibration")
         self.assertEqual(h["rules_version"], model_io.RULES_VERSION)
         self.assertLessEqual(h["tolerance"]["p_cal"], 1e-9)
-        self.assertLessEqual(h["tolerance"]["p_onnx"], 1e-7)
+        self.assertLessEqual(h["tolerance"]["p_onnx"], 1e-5)  # 다른 ONNX 픽스처와 같은 값 (CPU 마다 커널이 다르다)
         self.assertEqual(set(self.specs), {"bundle", "all_terms", "rbin", "rbin_k0"})
         ids = [c["id"] for c in self.cases]
         self.assertEqual(len(ids), len(set(ids)), "id 중복")

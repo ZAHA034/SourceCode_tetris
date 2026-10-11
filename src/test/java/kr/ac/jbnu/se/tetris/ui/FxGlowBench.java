@@ -13,8 +13,13 @@ import javax.imageio.ImageIO;
  * 빛 번짐({@link Theme#glow}) 한 번의 비용을 예전 방법(선 다섯 겹, {@link FxGlow#strokes})과 조각 그림({@link FxGlow#draw})으로 재고,
  * 두 그림이 얼마나 같은지 비교한다 (runs/quality/SPEC.md V3(f)). 창 없이 소프트웨어로 그린다.
  * <p>
- * 실행: {@code java -cp build/classes/java/main;build/classes/java/test;build/resources/main kr.ac.jbnu.se.tetris.ui.FxGlowBench [출력 폴더]}
- * (기본 build/look-foundation). 결과 표를 출력하고 비교 그림 glow.png 를 쓴다.
+ * 실행: {@code gradlew glowBench} (build/look-foundation), 또는 시험 클래스까지 빌드한 뒤 {@code java "-Djava.awt.headless=true"
+ * "-Dtetris.sound=off" "-Dtetris.config=off" "-Dtetris.records=off" -cp
+ * "build/classes/java/main;build/classes/java/test;build/resources/main;<junit-platform-launcher jar>"
+ * kr.ac.jbnu.se.tetris.ui.FxGlowBench [출력 폴더]} (기본 build/look-foundation, Windows 는 경로 구분이 {@code ;}, PowerShell 에서는
+ * {@code -D} 를 따옴표로 감싼다). 결과 표를 출력하고 비교 그림 glow.png 를 쓴다. 시작할 때 {@code TestSandbox.apply()} 를 불러 IDE
+ * 에서 바로 돌려도 창·소리·사용자 설정 폴더·사람 판 기록을 건드리지 않는다(준 값은 덮지 않는다). 그 클래스가 JUnit 의
+ * LauncherSessionListener 를 구현하므로 {@code java} 로 돌릴 때는 junit-platform-launcher jar 가 클래스 경로에 있어야 한다.
  */
 public final class FxGlowBench {
 
@@ -40,6 +45,7 @@ public final class FxGlowBench {
 			new Case("settings key 0.55+pulse", 1280, 720, 1, 700, 400, 120, 33, 10, Theme.ACCENT_2, -2), };
 
 	public static void main(String[] args) throws IOException {
+		kr.ac.jbnu.se.tetris.TestSandbox.apply(); // IDE 에서 바로 돌려도 창·소리·사용자 설정 폴더·사람 판 기록을 건드리지 않게
 		File out = new File(args.length > 0 ? args[0] : "build/look-foundation");
 		if (!out.isDirectory() && !out.mkdirs()) {
 			throw new IOException("폴더를 만들 수 없음: " + out);
