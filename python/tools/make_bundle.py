@@ -1,7 +1,8 @@
 """게임용 모델 묶음 models/ 를 만든다 (docs/GAME.md 6.3): 학습 실행에서 모델 파일을 복사하고 manifest.json 을 쓴다.
 
     python python/tools/make_bundle.py
-    python python/tools/make_bundle.py --p04-personas      # p04 세대 10 원형 넷 (TRAINING.md 9.9)
+    python python/tools/make_bundle.py --p05-personas      # p05a 세대 30 원형 넷 (지금 게임, TRAINING.md 9.10)
+    python python/tools/make_bundle.py --p04-personas      # p04 세대 10 원형 넷 (10-04~10-11 게임, TRAINING.md 9.9)
     python python/tools/make_bundle.py --persona tspin=runs/p04/models/value_tspin_gen-010.onnx --persona ...
     python python/tools/make_bundle.py --personas-dir runs/p04/personas
     python python/tools/make_bundle.py --calibration-only  # 지금 묶음에 승률 막대 보정층만 다시 넣는다 (TRAINING.md 10.12)
@@ -9,8 +10,8 @@
 난이도 표(LEVELS)는 난이도 사다리(TRAINING.md 11.1, runs/ladder01/ladder.json)를 보고 정한 것이다. 두뇌는 학습량으로
 나누고(학습 0 세대 → 10 → 38 → a2 최종 → 최종 + 2수 탐색), 조작 속도와 중력 상한은 PLAN 7장을 따른다. 페르소나는
 --persona <id>=<파일> 로 하나씩 정하거나, --personas-dir 로 analyze_personas.py 가 만든 게임용 파일
-(value_<페르소나>_gen-XXX.onnx)을 모두 가져온다. 메뉴의 이름과 한 줄 설명은 PERSONAS 표에서 온다. 묶음에 없는
-value_*.onnx 는 지운다(이전 묶음의 남은 파일). 결과:
+(value_<페르소나>_gen-XXX.onnx)을 모두 가져온다. 메뉴의 이름과 한 줄 설명은 PERSONAS 표에서 온다(--p05-personas 의 설명은
+P05_DESCRIPTIONS 표). 묶음에 없는 value_*.onnx 는 지운다(이전 묶음의 남은 파일). 결과:
 
     models/manifest.json                형식 models-1 (Java AiCatalog 가 읽는다)
     models/value_*.onnx                 가치망 (MODEL_IO 형식 2)
@@ -56,7 +57,8 @@ LEVELS: list[dict] = [
      "description": "다음 블록까지 내다보는 가장 강한 AI", "personas": True},
 ]
 # 페르소나의 메뉴 이름과 짧은 설명 [초안]. 플레이어에게는 가볍게, 학습 방향만 말한다(무엇을 좋아하도록 배웠는지).
-# 시험 결과(확실한 행동 차이는 T-spin형뿐)는 TRAINING.md 9.9 에 있고 메뉴에서는 약속하지 않는다.
+# 시험 결과(p04 는 확실한 행동 차이가 T-spin형뿐, p05a 는 T-spin형·콤보형이 미리 정한 기준을 넘음)는 TRAINING.md 9.9·9.10 에
+# 있고 메뉴에서는 약속하지 않는다.
 PERSONAS: dict[str, dict[str, str]] = {
     "neutral": {"name": "중립", "description": "이기는 것만 배운 기본 AI"},
     "attacker": {"name": "공격형", "description": "공격을 좋아하도록 배운 AI"},
@@ -64,9 +66,23 @@ PERSONAS: dict[str, dict[str, str]] = {
     "tspin": {"name": "T-spin형", "description": "T-spin을 노리도록 배운 AI"},
     "combo": {"name": "콤보형", "description": "연속 클리어를 좋아하도록 배운 AI"},
 }
+# p05 의 보상(TRAINING.md 9.10)은 공격형·수비형·콤보형이 p04 와 달라서 --p05-personas 로 묶을 때는 설명을 이 표로 바꾼다.
+# T-spin형은 보상이 p04 와 같아(tspin 0.05) 설명도 그대로다. 공격형은 확인 판에서 싱글이 줄고(−15%) 한 번에 지우는 줄이
+# 늘었지만(+7%) 테트리스는 뚜렷이 늘지 않아서(+2%, p 0.38) "테트리스"가 아니라 "여러 줄"이라고 쓴다.
+P05_DESCRIPTIONS: dict[str, str] = {
+    "attacker": "한 번에 여러 줄을 지우도록 배운 AI",
+    "defender": "보드를 낮고 깔끔하게 지키도록 배운 AI",
+    "combo": "연속 클리어를 길게 이어 가도록 배운 AI",
+}
+ARCHETYPES = ("attacker", "defender", "tspin", "combo")
 # 페르소나 파일 (TRAINING.md 9.9): p04 세대 10 의 원형 AI 넷. 세대 10 은 계획한 k = 4 임베딩 군집에서 원형 넷이 서로 다른
 # 군집에 드는 마지막 세대이고, 쓰지 않은 시드(970001~970100, a2 세대 52 상대 200판)로 다시 재어 확인했다.
-P04_GEN10 = [f"{ai}=runs/p04/models/value_{ai}_gen-010.onnx" for ai in ("attacker", "defender", "tspin", "combo")]
+P04_GEN10 = [f"{ai}=runs/p04/models/value_{ai}_gen-010.onnx" for ai in ARCHETYPES]
+# 페르소나 파일 (TRAINING.md 9.10): p05a 세대 30 에서 원형마다 첫 AI(복제 0 번은 원형 이름 그대로다, personas.replica_name).
+# 복제 <원형>_b 와 중립 neutral·neutral_b 는 넣지 않는다. 세대 30 은 결과를 보기 전에 정한 규칙
+# (python/configs/p05_selection.json)으로 골랐고, 쓰지 않은 시드(980001~980200, a2 세대 52 상대 AI 마다 400판)로 다시 재어
+# 확인했다(runs/p05a/analysis/gen-030-confirm).
+P05A_GEN30 = [f"{ai}=runs/p05a/models/value_{ai}_gen-030.onnx" for ai in ARCHETYPES]
 # 승률 예측망: 실시간 판만으로 배운 wp02 (TRAINING.md 10.11). 블록 동기 판으로 배운 옛 모델은 runs/wp01/winprob_wp01.onnx
 WINPROB = "runs/wp02/winprob_wp02.onnx"
 # 승률 막대 보정층: wp02 전용, 독립 검증을 거친 runs/wpcal02 (TRAINING.md 10.12, fit_winprob_calibration.py)
@@ -125,7 +141,10 @@ def main() -> None:
                    help="페르소나 하나 (저장소 기준 파일). 여러 번 줄 수 있다. 예: tspin=runs/p04/models/value_tspin_gen-030.onnx")
     p.add_argument("--personas-dir", help="페르소나 게임용 파일 폴더. --persona 와 함께 쓰지 않는다. 주의: runs/p04/personas "
                    "의 자동 이름 파일은 이름이 설계와 맞지 않는다 (TRAINING.md 9.9)")
-    p.add_argument("--p04-personas", action="store_true", help="p04 세대 10 원형 넷을 페르소나로 넣는다 (TRAINING.md 9.9)")
+    sets = p.add_mutually_exclusive_group()
+    sets.add_argument("--p05-personas", action="store_true",
+                      help="p05a 세대 30 의 원형마다 첫 AI 넷을 페르소나로 넣는다. 설명은 P05_DESCRIPTIONS (TRAINING.md 9.10)")
+    sets.add_argument("--p04-personas", action="store_true", help="p04 세대 10 원형 넷을 페르소나로 넣는다 (TRAINING.md 9.9)")
     p.add_argument("--winprob", default=WINPROB, help="승률 예측 모델 (없으면 넣지 않는다)")
     p.add_argument("--winprob-calibration", default=WINPROB_CALIBRATION,
                    help="승률 막대 보정층 calibration.json (저장소 기준). 묶음의 winprob.onnx 와 맞을 때만 넣는다. 빈 값이면 넣지 않는다")
@@ -149,8 +168,12 @@ def main() -> None:
         shutil.copy2(src, out / lv["file"])
         difficulties.append({k: v for k, v in lv.items() if k not in ("source", "file")} | {"model": lv["file"],
                                                                                           "source": lv["source"]})
+    descriptions: dict[str, str] = {}  # PERSONAS 의 설명 대신 쓸 것 (페르소나 묶음마다)
     if args.p04_personas:
         args.persona = P04_GEN10 + list(args.persona)
+    elif args.p05_personas:
+        args.persona = P05A_GEN30 + list(args.persona)
+        descriptions = P05_DESCRIPTIONS
     if args.persona and args.personas_dir:
         raise SystemExit("--persona 와 --personas-dir 는 함께 쓰지 않는다")
     sources: list[tuple[str, Path]] = []
@@ -172,7 +195,7 @@ def main() -> None:
             raise SystemExit(f"페르소나 id 가 겹침: {pid}")
         shutil.copy2(f, out / f"value_{pid}.onnx")
         info = PERSONAS.get(pid, {"name": pid, "description": ""})
-        personas.append({"id": pid, "name": info["name"], "description": info["description"],
+        personas.append({"id": pid, "name": info["name"], "description": descriptions.get(pid, info["description"]),
                          "model": f"value_{pid}.onnx", "source": f.relative_to(ROOT).as_posix()})
     winprob = None
     if args.winprob and (ROOT / args.winprob).exists():

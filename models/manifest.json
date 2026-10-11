@@ -77,30 +77,30 @@
   {
    "id": "attacker",
    "name": "공격형",
-   "description": "공격을 좋아하도록 배운 AI",
+   "description": "한 번에 여러 줄을 지우도록 배운 AI",
    "model": "value_attacker.onnx",
-   "source": "runs/p04/models/value_attacker_gen-010.onnx"
+   "source": "runs/p05a/models/value_attacker_gen-030.onnx"
   },
   {
    "id": "defender",
    "name": "수비형",
-   "description": "버티기를 좋아하도록 배운 AI",
+   "description": "보드를 낮고 깔끔하게 지키도록 배운 AI",
    "model": "value_defender.onnx",
-   "source": "runs/p04/models/value_defender_gen-010.onnx"
+   "source": "runs/p05a/models/value_defender_gen-030.onnx"
   },
   {
    "id": "tspin",
    "name": "T-spin형",
    "description": "T-spin을 노리도록 배운 AI",
    "model": "value_tspin.onnx",
-   "source": "runs/p04/models/value_tspin_gen-010.onnx"
+   "source": "runs/p05a/models/value_tspin_gen-030.onnx"
   },
   {
    "id": "combo",
    "name": "콤보형",
-   "description": "연속 클리어를 좋아하도록 배운 AI",
+   "description": "연속 클리어를 길게 이어 가도록 배운 AI",
    "model": "value_combo.onnx",
-   "source": "runs/p04/models/value_combo_gen-010.onnx"
+   "source": "runs/p05a/models/value_combo_gen-030.onnx"
   }
  ],
  "winprob": "winprob.onnx"

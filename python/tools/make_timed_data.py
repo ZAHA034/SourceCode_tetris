@@ -50,7 +50,7 @@ def main() -> None:
     if not (models / "manifest.json").exists():
         src = ROOT / args.models
         if not (src / "manifest.json").exists():
-            raise SystemExit(f"모델 묶음이 없음: {src} (python python/tools/make_bundle.py --p04-personas)")
+            raise SystemExit(f"모델 묶음이 없음: {src} (python python/tools/make_bundle.py --p05-personas)")
         shutil.copytree(src, models, dirs_exist_ok=True)
     (data_dir / "config.json").write_text(json.dumps(vars(args), ensure_ascii=False, indent=1) + "\n",
                                           encoding="utf-8")
