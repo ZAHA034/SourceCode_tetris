@@ -1,7 +1,8 @@
 # Training dependencies (docs/TRAINING.md). Install after requirements.txt:
 #   python -m pip install -r python/requirements-train.txt
 # The extra index provides CUDA 13.0 builds (needed for RTX 50 series GPUs).
-# On PCs without an NVIDIA GPU (e.g. macOS) pip falls back to the normal PyPI build.
+# pip does not detect GPUs: on Windows x64 and Linux it installs torch 2.14.1+cu130 (about 2 GB download,
+# about 3 GB installed) even without an NVIDIA GPU, and torch then runs on the CPU. macOS gets the normal PyPI build.
 # Keep this file ASCII only (pip reads it with the system code page on Korean Windows).
 --extra-index-url https://download.pytorch.org/whl/cu130
 torch==2.14.1
