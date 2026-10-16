@@ -126,7 +126,7 @@ final class SettingsPanel extends JPanel {
 
 	// ---- 조작 갈래
 	private static final int ROW_Y = 280;
-	private static final int ROW_H = 44;
+	private static final int ROW_H = 38;
 	private static final int CAP_W = 68;
 	private static final int CAP_H = 34;
 	private static final int CAP_GAP = 6;
@@ -135,7 +135,7 @@ final class SettingsPanel extends JPanel {
 	private static final KeyAction[] PIECE_ACTIONS = { KeyAction.MOVE_LEFT, KeyAction.MOVE_RIGHT, KeyAction.SOFT_DROP,
 			KeyAction.HARD_DROP, KeyAction.ROTATE_CW, KeyAction.ROTATE_CCW, KeyAction.HOLD };
 	private static final KeyAction[] SCREEN_ACTIONS = { KeyAction.PAUSE, KeyAction.MENU, KeyAction.RETRY,
-			KeyAction.FULLSCREEN };
+			KeyAction.FULLSCREEN, KeyAction.OBSTRUCT };
 
 	/** 막대 하나: 값의 범위, 한 칸, 기본값, 단위, 설정에서 읽고 쓰기. */
 	private record Slider(int min, int max, int step, int def, String unit, ToIntFunction<UserSettings> get,
@@ -1097,7 +1097,7 @@ final class SettingsPanel extends JPanel {
 	/** 화면 조작 열 아래 안내 카드의 위 끝 (화면 조작 줄 다음). */
 	private static final int KEY_NOTE_Y = ROW_Y + SCREEN_ACTIONS.length * ROW_H + 2;
 	private static final int KEY_NOTE_H = 80;
-	private static final Rectangle KEYS_DEFAULT = new Rectangle(RIGHT_X, 552, 196, 34);
+	private static final Rectangle KEYS_DEFAULT = new Rectangle(RIGHT_X, 598, 196, 34);
 
 	private void layoutControls(List<Item> list, KeyBindings keys) {
 		for (int col = 0; col < 2; col++) {

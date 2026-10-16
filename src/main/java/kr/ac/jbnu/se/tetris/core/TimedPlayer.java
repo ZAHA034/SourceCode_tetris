@@ -53,6 +53,17 @@ public final class TimedPlayer {
 	private int lowestRow;
 	private long ticks;
 	private int spawns;
+    private int clearDelayMs;
+    private int clearRemaining;
+    private PieceState pendingLock;
+
+    /** Optional event rules; zero preserves the base training rules. */
+    public void setClearDelay(int ms) { clearDelayMs = Math.max(0, ms); }
+    public boolean clearing() { return pendingLock != null; }
+    public int clearRemaining() { return clearRemaining; }
+    /** Called after a validated external board mutation. */
+    public void boardChanged() { acc = 0; settle(game.gridView()); }
+
 
 	/** @param gravity 처음 중력 g (초당 칸 수 × 1000). 0 이면 중력 없음 */
 	public TimedPlayer(GameModel game, int gravity) {
@@ -72,6 +83,12 @@ public final class TimedPlayer {
 			return null;
 		}
 		ticks++;
+        if (pendingLock != null) {
+            if (--clearRemaining > 0) return null;
+            PieceState locked = pendingLock;
+            pendingLock = null;
+            return finishLock(locked);
+        }
 		Grid grid = game.gridView();
 
 		// 1. 입력
@@ -154,6 +171,16 @@ public final class TimedPlayer {
 	}
 
 	private GameModel.LockResult lockNow(PieceState s) {
+        if (clearDelayMs > 0 && Locking.lock(game.grid(), s).lines() > 0) {
+            piece = s;
+            pendingLock = s;
+            clearRemaining = clearDelayMs;
+            return null;
+        }
+        return finishLock(s);
+    }
+
+    private GameModel.LockResult finishLock(PieceState s) {
 		GameModel.LockResult r = game.lock(s);
 		if (!game.isOver()) {
 			spawnActive();

@@ -31,6 +31,7 @@ public final class TestSandbox implements LauncherSessionListener {
 	/** 주어진 속성에 적용한다(시험용으로 따로 둔다). 빈 값은 준 것으로 치지 않는다({@code ConfigDir} 과 같다). */
 	static void apply(Properties props) {
 		props.setProperty("java.awt.headless", "true");
+        props.putIfAbsent("tetris.party", "false");
 		for (String key : OFF_UNLESS_GIVEN) {
 			String v = props.getProperty(key);
 			if (v == null || v.isBlank()) {

@@ -587,15 +587,15 @@ class SettingsPanelTest {
 		// 조작: 키를 눌러 기다리고, 빈 곳을 눌러 취소
 		f.click(248 + 90, 189);
 		assertEquals(SettingsPanel.Section.CONTROLS, f.panel.section());
-		f.click(248 + 116 + 30, 280 + 3 * 44 + 15); // 하드드롭 첫 칸
+		f.click(248 + 116 + 30, 280 + 3 * 38 + 15); // 하드드롭 첫 칸
 		assertTrue(f.panel.capturing());
 		f.click(640, 700);
 		assertFalse(f.panel.capturing());
 		// 키 위에 마우스를 올리면 × 가 생기고, 누르면 그 키를 뺀다
 		int shiftX = 248 + 116 + 74 + 30;
-		int holdY = 280 + 6 * 44 + 15;
+		int holdY = 280 + 6 * 38 + 15;
 		f.mouse(MouseEvent.MOUSE_MOVED, shiftX, holdY);
-		f.click(248 + 116 + 74 + 68 - 3, 280 + 6 * 44 + 2);
+		f.click(248 + 116 + 74 + 68 - 3, 280 + 6 * 38 + 2);
 		assertEquals(List.of(KeyEvent.VK_C), f.keys(KeyAction.HOLD));
 		// 소리 크기 막대를 끌어 놓으면 그 값으로 저장 (끄는 동안에는 저장하지 않는다)
 		f.click(tabCenter(SettingsPanel.Section.SOUND), 189);

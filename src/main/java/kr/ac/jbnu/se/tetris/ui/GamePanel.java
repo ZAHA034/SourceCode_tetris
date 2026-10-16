@@ -80,7 +80,7 @@ final class GamePanel extends JPanel {
 	private static final double GAP_W = 3.4;
 	/** 위: 시계·중력·승률 3.4 칸 + 이름 0.5 칸 + 숨김 영역 2.3 칸. 아래: 통계 3.2 칸. */
 	private static final double TOP_H = 6.2;
-	private static final double BOTTOM_H = 3.2;
+	private static final double BOTTOM_H = 8.2;
 	/** 이 높이(칸) 이상 쌓이면 보드 테두리가 빨갛게 숨 쉰다. */
 	private static final int DANGER_HEIGHT = 15;
 	/** 대전에서 Esc 를 한 번 누른 뒤 이 안에 한 번 더 누르면 기권 (ns). */
@@ -150,11 +150,29 @@ final class GamePanel extends JPanel {
 				hover(e.getX(), e.getY());
 			}
 
+            private boolean dragging;
+            @Override public void mouseDragged(MouseEvent e) {
+                if (dragging) boardClick(e.getX(), e.getY(), false);
+            }
+            @Override public void mouseReleased(MouseEvent e) {
+                if (e.getButton() == MouseEvent.BUTTON1) {
+                    dragging = false;
+                    if (session != null) session.cancelMouse();
+                }
+            }
 			@Override
 			public void mousePressed(MouseEvent e) {
-				if (e.getButton() == MouseEvent.BUTTON1) {
-					click(e.getX(), e.getY());
-				}
+                if (session != null && !session.over() &&
+                        (e.getButton() == MouseEvent.BUTTON1 || e.getButton() == MouseEvent.BUTTON3)) {
+                    if (e.getButton() == MouseEvent.BUTTON3) boardClick(e.getX(), e.getY(), true);
+                    else {
+                        BattleGeo geo = geoOf(0);
+                        dragging = e.getX() >= geo.boardX() && e.getX() < geo.boardX()+geo.boardW()
+                            && e.getY() >= geo.top() && e.getY() < geo.top()+geo.boardH();
+                    }
+                } else if (e.getButton() == MouseEvent.BUTTON1) {
+                    click(e.getX(), e.getY());
+                }
 			}
 		};
 		addMouseListener(mouse);
@@ -164,6 +182,7 @@ final class GamePanel extends JPanel {
 			public void focusLost(FocusEvent e) {
 				GameSession s = session;
 				if (s != null) {
+					s.cancelMouse();
 					s.human.releaseAll(); // 저절로 멈추는 것은 창(TetrisApp)이 정한다: F11 전환으로 창을 다시 만들 때는 멈추지 않게
 				}
 			}
@@ -283,6 +302,10 @@ final class GamePanel extends JPanel {
 			}
 			return;
 		}
+        if (down && a == KeyAction.OBSTRUCT) {
+            if (accepts(s)) s.requestParty();
+            return;
+        }
 		HumanInput.Key k = HumanInput.keyOf(a);
 		if (k == null) {
 			return; // 다시 하기·전체 화면은 판 도중에 쓰지 않는다
@@ -290,6 +313,7 @@ final class GamePanel extends JPanel {
 		if (!down) {
 			s.human.release(k);
 		} else if (accepts(s)) {
+            s.cancelMouse();
 			s.human.press(k); // 멈춘 동안과 카운트다운 동안 누른 키는 버린다(누르고 있으면 다시 받을 때 넘긴다, handOff)
 		}
 	}
@@ -378,6 +402,15 @@ final class GamePanel extends JPanel {
 	}
 
 	/** 마우스로 누름: 결과 카드의 단추면 그것을 정한다 (키를 받기 시작한 뒤). 시험은 직접 부른다. */
+    void boardClick(int x, int y, boolean rotate) {
+        GameSession s = session;
+        if (s == null || !accepts(s) || s.over()) return;
+        BattleGeo geo = geoOf(0);
+        if (x < geo.boardX() || x >= geo.boardX()+geo.boardW() || y < geo.top() || y >= geo.top()+geo.boardH()) return;
+        requestFocusInWindow();
+        s.requestMouse((x-geo.boardX())/geo.c(), rotate);
+    }
+
 	void click(int x, int y) {
 		int k = choiceAt(x, y);
 		if (k < 0 || !resultReady()) {
@@ -506,8 +539,49 @@ final class GamePanel extends JPanel {
 			paintAttackChips(g, s, geos, now);
 		}
 		hud.paint(g, s, getWidth(), c, y0, now);
+        if (!s.over() && !s.paused()) paintParty(g, s, geos, c);
 		paintOverlays(g, s, c, overMs, st);
 	}
+
+    private void paintParty(Graphics2D g, GameSession s, BattleGeo[] geos, int c) {
+        int x=c, y=getHeight()-70;
+        String state=s.abilityState(); boolean ready=state.equals("사용 가능");
+        double pulse=0.5+0.5*Math.sin(s.match.time()*Math.PI/700.0);
+        Color tint=new Color((int)(65+40*pulse),(int)(175+70*pulse),(int)(75+30*pulse));
+        g.setColor(ready?tint:new Color(35,40,58));
+        g.fillRoundRect(x,y,112,34,10,10);
+        g.setColor(ready?new Color(15,32,20):Theme.TEXT);
+        String key=s.human.keys().describe(KeyAction.OBSTRUCT);
+        Theme.Type.BODY.draw(g,key+" 공격 · "+(ready?"준비":state),12,x+56,y+22,Theme.Align.CENTER);
+        x+=124;
+        g.setColor(Theme.WARN);
+        boolean sudden=kr.ac.jbnu.se.tetris.core.PartyRules.sudden(s.match.time());
+        long remaining=sudden ? 5000-s.match.time()%30000 : 30000-s.match.time()%30000;
+        Theme.Type.BODY.draw(g,(sudden?"돌발 타임 ":"다음 돌발 ")+String.format(java.util.Locale.ROOT,"%.1f초",remaining/1000.0),14,x,y+18,Theme.Align.LEFT);
+        Theme.Type.BODY.draw(g,sudden?"줄 완성 → 0.8초 대기":"30초마다 5초 진행",12,x,y+36,Theme.Align.LEFT);
+        g.setColor(Theme.TEXT);
+        Theme.Type.BODY.draw(g,s.partyDetail(),12,c,getHeight()-20,Theme.Align.LEFT);
+        long warning=kr.ac.jbnu.se.tetris.core.PartyRules.suddenWarningRemaining(s.match.time());
+        for (int i=0; i<geos.length; i++) {
+            BattleGeo geo = geos[i];
+            if (s.partyEnabled && warning>0) {
+                boolean flash=(s.match.time()/350)%2==0;
+                g.setColor(new Color(255,80,95,flash?52:12));
+                g.fillRect(geo.boardX(),geo.top(),geo.boardW(),geo.boardH());
+                g.setColor(new Color(255,145,155));
+                Theme.Type.BODY.draw(g,"돌발 타임 "+String.format(java.util.Locale.ROOT,"%.1f초 전",warning/1000.0),
+                    Math.max(12,c*0.55),geo.boardX()+geo.boardW()/2.0,geo.top()+2*c,Theme.Align.CENTER);
+            }
+
+            if (s.match.player(i).clearing()) {
+                g.setColor(new Color(255,200,50,50));
+                g.fillRect(geo.boardX(), geo.top(), geo.boardW(), geo.boardH());
+                g.setColor(Theme.TEXT);
+                Theme.Type.BODY.draw(g, "줄 삭제 대기 " + s.match.player(i).clearRemaining() + "ms",
+                    Math.max(10,c*0.5), geo.boardX(), geo.top()+c, Theme.Align.LEFT);
+            }
+        }
+    }
 
 	/** 카운트다운·GO!, 오류 카드, 결과 카드, 일시정지 카드, 아래쪽 알림. */
 	private void paintOverlays(Graphics2D g, GameSession s, int c, long overMs, BattleStyle st) {

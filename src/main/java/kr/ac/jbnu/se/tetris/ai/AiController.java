@@ -82,7 +82,7 @@ public final class AiController {
 	/** 이번 틱의 조작. 할 것이 없으면 null. 틱마다 정확히 한 번, {@link TimedPlayer#tick} 바로 전에 부른다. */
 	public Input poll() {
 		GameModel g = me.game();
-		if (g.isOver()) {
+		if (g.isOver() || me.clearing()) {
 			dropPrefetch();
 			return null;
 		}
@@ -193,6 +193,13 @@ public final class AiController {
 		dropPrefetch();
 		prefetch = Prefetch.start(pool, brain, g, me.piece(), view);
 	}
+
+    /** The game thread calls this before polling after a special board change. */
+    public void boardChanged() {
+        dropPrefetch();
+        target = null;
+        wait = thinkMs;
+    }
 
 	private void dropPrefetch() {
 		if (prefetch != null) {

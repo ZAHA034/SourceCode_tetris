@@ -150,6 +150,8 @@ val sandboxJvmArgs = sandboxProperties.map { (k, v) -> "-D$k=$v" }
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    // Base-rule regressions keep their original match semantics; party tests explicitly enable the variant.
+    systemProperty("tetris.party", "false")
     systemProperty("fixtures.dir", fixturesDir)
     systemProperties(sandboxProperties)
     // 픽스처 JSON 이나 모델 묶음(models/, 묶음을 쓰는 시험)만 바뀌어도 테스트를 다시 돌리도록 입력으로 등록한다.
@@ -372,4 +374,13 @@ tasks.register<JavaExec>("glowBench") {
     args(layout.buildDirectory.dir("look-foundation").get().asFile.absolutePath)
     jvmArgs(utf8Output)
     jvmArgs(sandboxJvmArgs)
+}
+
+// Added-rule UI previews (no window/audio/user save files).
+tasks.register<JavaExec>("partyPreview") {
+    group = "verification"
+    dependsOn(tasks.named("testClasses"))
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "kr.ac.jbnu.se.tetris.ui.PartyPreviewTool"
+    jvmArgs("-Djava.awt.headless=true", "-Dtetris.party=true")
 }

@@ -490,6 +490,78 @@ final class GameSession {
 	double swingDelta;
 	String swingCause = "";
 
+    final boolean partyEnabled = Boolean.parseBoolean(System.getProperty("tetris.party", "true"));
+    final kr.ac.jbnu.se.tetris.core.PartyRules party = new kr.ac.jbnu.se.tetris.core.PartyRules();
+    private final kr.ac.jbnu.se.tetris.core.MousePlacement mouse = new kr.ac.jbnu.se.tetris.core.MousePlacement();
+    private record MouseRequest(int column, boolean rotate, int spawn) {}
+    private MouseRequest mouseRequest;
+    private boolean obstacleRequested;
+    private volatile boolean partyAltered;
+    private boolean partyPredictionDirty;
+    private String mouseNotice = "";
+
+    /** UI queues commands only. The simulation thread is the sole writer of boards/AI plans. */
+    void requestParty() {
+        synchronized (lock) {
+            if (!partyEnabled || !settings.versusAi() || !acceptsPartyInput()) return;
+            mouseNotice = "";
+            obstacleRequested = true;
+        }
+    }
+    void requestMouse(int column, boolean rotate) {
+        synchronized (lock) {
+            if (!acceptsPartyInput() || match.player(0).clearing()) return;
+            mouseRequest = new MouseRequest(column, rotate, match.player(0).spawns());
+        }
+    }
+    private boolean acceptsPartyInput() { return !over() && !paused && countdown() == 0 && !aiLoading(); }
+    void cancelMouse() {
+        synchronized (lock) { mouseRequest = null; mouse.clear(); }
+    }
+    private void markPartyAltered() {
+        partyAltered = true;
+        partyPredictionDirty = true;
+    }
+    /** Must run before AI polling; workers use snapshots and stale prefetch results are discarded. */
+    private Input partyBeforeTick(Input input) {
+        boolean changed = false;
+        if (partyEnabled) {
+            party.configureDifficulty(settings.versusAi() ? settings.difficulty().id() : 3);
+            changed = party.update(match);
+            if (obstacleRequested) changed |= party.requestObstacle(match, 0);
+            if (Boolean.parseBoolean(System.getProperty("tetris.party.ai", "true")))
+                for (int i=0; i<ais.length; i++) if (ais[i] != null) changed |= party.auto(match, i);
+        }
+        obstacleRequested = false;
+        if (changed) {
+            markPartyAltered();
+            mouse.clear(); mouseRequest = null;
+            for (AiController ai : ais) if (ai != null) ai.boardChanged();
+        }
+        if (mouseRequest != null) {
+            MouseRequest request = mouseRequest; mouseRequest = null;
+            if (request.spawn() == match.player(0).spawns() && input == null) {
+                boolean ok = mouse.plan(match.player(0), request.column(), request.rotate());
+                mouseNotice = ok ? "" : "마우스 배치 취소: 해당 열로 이동할 수 없습니다";
+            }
+        }
+        return mouse.next(match.player(0), input);
+    }
+    String abilityState() {
+        if (!partyEnabled || !settings.versusAi()) return "대전 전용";
+        if (!acceptsPartyInput()) return "대기";
+        long left=party.cooldown(0,match.time());
+        if(left>0) return (left+999)/1000+"초";
+        if(!kr.ac.jbnu.se.tetris.core.PartyRules.safe(match.player(1))) return "위험 / 삭제 대기";
+        return "사용 가능";
+    }
+
+    String partyDetail() {
+        if (!mouseNotice.isEmpty()) return mouseNotice;
+        if (!partyEnabled) return "드래그 이동 · 우클릭 회전";
+        return party.message() + (partyAltered ? " · 특수 규칙: 승률 참고용 · 전적 제외" : "");
+    }
+
 	private volatile double p1Win = Double.NaN;
 	private volatile boolean ended; // 누가 졌다
 	private volatile boolean forfeited; // 사람이 기권했다 (판을 떠남)
@@ -924,6 +996,7 @@ final class GameSession {
 			return;
 		}
 		prepare(); // 스레드 없이 진행하면 첫 틱에 모델을 정한다 (진행 스레드는 시작할 때 이미 했다)
+		synchronized (lock) { mine = partyBeforeTick(mine); }
 		Input p1 = ais[0] != null ? ais[0].poll() : mine; // 잠금 밖: 생각이 끝나는 틱에는 고르기를 한다
 		Input p2 = ais.length > 1 && ais[1] != null ? ais[1].poll() : null;
 		PlayerState s1 = null;
@@ -944,6 +1017,7 @@ final class GameSession {
 			} else {
 				match.tick(p1, p2);
 			}
+            for (int i=0; i<n; i++) if (match.player(i).clearing()) markPartyAltered();
 			boolean locked = false;
 			long now = match.time();
 			for (int i = 0; i < n; i++) {
@@ -973,7 +1047,8 @@ final class GameSession {
 			if (ended && overAtNanos == NOT_OVER) {
 				overAtNanos = clock.getAsLong();
 			}
-			if (locked && winRate != null && !winRateBroken) {
+			if ((locked || partyPredictionDirty) && winRate != null && !winRateBroken) {
+                partyPredictionDirty = false;
 				GameModel g1 = match.player(0).game();
 				GameModel g2 = match.player(1).game();
 				if (g1.isOver() || g2.isOver()) { // 끝난 판은 모델 없이 결과로
@@ -987,7 +1062,7 @@ final class GameSession {
 			}
 		}
 		play(cues); // 잠금 밖에서 (막히지 않지만 화면을 기다리게 하지 않는다)
-		if (recorder != null) {
+		if (recorder != null && !partyAltered) {
 			recorder.afterTick(match); // 블록이 고정된 틱이면 두 상태를 남긴다
 		}
 		if (s1 != null) {
@@ -1133,6 +1208,7 @@ final class GameSession {
 	}
 
 	private void pause() {
+        mouse.clear(); mouseRequest = null; obstacleRequested = false;
 		long now = clock.getAsLong();
 		if (resuming && now - resumeAt < 0) {
 			pausedNanos -= resumeAt - now; // 다시 가기 전 카운트다운 중에 또 멈췄다: 남은 카운트다운은 멈춘 시간에서 뺀다
@@ -1426,7 +1502,7 @@ final class GameSession {
 	 * 바로 전의 기록과 비교한다: 다른 창이 그사이 파일에 남긴 판도 그 안에 있다({@link SaveData#updateRecords} 가 다시 읽는다).
 	 */
 	private void recordPlay() {
-		if (save == null || failure != null) {
+		if (partyAltered || save == null || failure != null) {
 			return;
 		}
 		long time;
@@ -1512,7 +1588,7 @@ final class GameSession {
 	 */
 	void saveRecord() {
 		Path dir = recordsDir();
-		if (recorder == null || dir == null || !match.isOver() || !recordSaved.compareAndSet(false, true)) {
+		if (partyAltered || recorder == null || dir == null || !match.isOver() || !recordSaved.compareAndSet(false, true)) {
 			return;
 		}
 		try {

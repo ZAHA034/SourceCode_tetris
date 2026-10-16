@@ -82,7 +82,7 @@ final class HelpPanel extends JPanel {
 	private static final KeyAction[] PIECE_ACTIONS = { KeyAction.MOVE_LEFT, KeyAction.MOVE_RIGHT, KeyAction.SOFT_DROP,
 			KeyAction.HARD_DROP, KeyAction.ROTATE_CW, KeyAction.ROTATE_CCW, KeyAction.HOLD };
 	private static final KeyAction[] SCREEN_ACTIONS = { KeyAction.PAUSE, KeyAction.MENU, KeyAction.RETRY,
-			KeyAction.FULLSCREEN };
+			KeyAction.OBSTRUCT, KeyAction.FULLSCREEN };
 
 	/** 제목 아래 한 줄: 조작 표의 "메뉴·기권" 이 한 번에 기권하는지 알 수 없어서, 기권 규칙과 "같은 판 다시" 를 짧게. */
 	static final String SUBTITLE = "사람 대 AI는 Esc를 두 번 누르면 기권(패배)이에요 · 같은 판 다시는 같은 블록 순서로 한 판 더";
@@ -327,7 +327,7 @@ final class HelpPanel extends JPanel {
 		int keyX = x + 24 + labelW + 22;
 		int keyRight = x + w - 24;
 		int ry = y + 68;
-		int step = 24;
+		int step = 20;
 		for (int i = 0; i < PIECE_ACTIONS.length + SCREEN_ACTIONS.length; i++) {
 			if (i == PIECE_ACTIONS.length) { // 블록 조작과 화면 조작 사이
 				g.setColor(Theme.withAlpha(Theme.BORDER, 255));

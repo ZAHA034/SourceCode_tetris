@@ -23,6 +23,7 @@ public enum KeyAction {
 	ROTATE_CW("rotate_cw", "시계 회전", true, KeyEvent.VK_UP, KeyEvent.VK_X),
 	ROTATE_CCW("rotate_ccw", "반시계 회전", true, KeyEvent.VK_Z, KeyEvent.VK_CONTROL),
 	HOLD("hold", "홀드", true, KeyEvent.VK_C, KeyEvent.VK_SHIFT),
+    OBSTRUCT("obstruct", "방해 블록", false, KeyEvent.VK_B),
 	PAUSE("pause", "일시정지", false, KeyEvent.VK_P),
 	/** 혼자 연습은 바로 메뉴로, 대전은 2초 안에 한 번 더 누르면 기권, 결과 화면에서는 메뉴로. */
 	MENU("menu", "메뉴·기권", false, KeyEvent.VK_ESCAPE),
