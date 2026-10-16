@@ -131,7 +131,8 @@ class SoundTest {
 	}
 
 	private static void waitFor(BooleanSupplier condition, String what) {
-		long end = System.nanoTime() + 10_000_000_000L;
+		// 조건이 맞으면 바로 넘어가므로 한도는 넉넉히 둔다: 처음 빌드에서 전체 시험이 함께 돌면 효과음 만들기(엔진 준비)가 10초를 넘었다
+		long end = System.nanoTime() + 60_000_000_000L;
 		while (!condition.getAsBoolean()) {
 			if (System.nanoTime() > end) {
 				fail("기다렸지만 오지 않음: " + what);
