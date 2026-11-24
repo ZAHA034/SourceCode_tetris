@@ -269,8 +269,16 @@ public final class SandBrain implements Planner {
 	/** 묶음(2수까지 본 것 먼저), 점수(높은 것 먼저), 센 순서로 늘어놓는다. */
 	private static List<Cand> ranked(List<Cand> cands) {
 		List<Cand> order = new ArrayList<>(cands);
-		Collections.sort(order, (a, b) -> a.group != b.group ? Integer.compare(a.group, b.group)
-				: a.score != b.score ? Double.compare(b.score, a.score) : Integer.compare(a.index, b.index));
+		Collections.sort(order, (a, b) -> {
+			int byGroup = Integer.compare(a.group, b.group);
+			if (byGroup != 0) {
+				return byGroup;
+			}
+			// Double.compare 가 0 을 돌려주는 것이 "점수가 같다"는 뜻이라, 부동소수 == 비교를
+			// 따로 둘 필요가 없다. 같으면 아래 센 순서로 내려간다.
+			int byScore = Double.compare(b.score, a.score);
+			return byScore != 0 ? byScore : Integer.compare(a.index, b.index);
+		});
 		return order;
 	}
 

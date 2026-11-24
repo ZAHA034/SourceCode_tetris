@@ -9,6 +9,8 @@ import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 
 plugins {
     application
+    // 정적 분석. 설정은 이 파일 맨 아래 "정적 분석: SpotBugs" 칸에 있다.
+    id("com.github.spotbugs") version "6.5.13"
 }
 
 java {
@@ -383,4 +385,45 @@ tasks.register<JavaExec>("partyPreview") {
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass = "kr.ac.jbnu.se.tetris.ui.PartyPreviewTool"
     jvmArgs("-Djava.awt.headless=true", "-Dtetris.party=true")
+}
+
+// ── 정적 분석: SpotBugs ──────────────────────────────────────────────────────────────────────
+// 팀원이 IntelliJ 플러그인으로 낸 리포트와 같은 도구 버전(4.8.6)으로 고정한다. 그러면 누구나
+//   gradlew spotbugsMain
+// 한 줄로 같은 결과를 다시 낼 수 있다 (개선 전후를 견주려면 같은 설정으로 두 번 돌려야 한다).
+//
+// effort 와 reportLevel 은 일부러 SpotBugs 기본값을 그대로 둔다: 올리면 경고가 더 나오지만
+// 팀이 이미 받아 둔 "before" 리포트와 숫자를 견줄 수 없게 된다. 더 넓게 훑고 싶으면 명령에서만 올린다
+// (예: gradlew spotbugsMain -Pspotbugs.max).
+//
+// 리포트: build/reports/spotbugs/main.html (사람이 읽는 것)
+//         build/reports/spotbugs/main.xml  (전후 비교용 원자료, diff 가 된다)
+spotbugs {
+    toolVersion = "4.8.6"
+    // 경고가 남아 있어도 빌드를 멈추지 않는다. 지금은 숫자를 세어 줄여 나가는 단계다.
+    ignoreFailures = true
+}
+
+if (providers.gradleProperty("spotbugs.max").isPresent) {
+    spotbugs {
+        effort = com.github.spotbugs.snom.Effort.MAX
+        reportLevel = com.github.spotbugs.snom.Confidence.LOW
+    }
+}
+
+tasks.spotbugsMain {
+    reports.create("html") {
+        required = true
+        // 분류·우선순위별 집계가 함께 나오는 모양 (팀원이 보낸 리포트와 같은 형태)
+        setStylesheet("fancy-hist.xsl")
+    }
+    reports.create("xml") {
+        required = true
+    }
+}
+
+// 시험 코드(88파일 24,490줄)는 과제 범위가 아니고, 경고가 섞이면 제품 코드의 숫자가 흐려진다.
+// 시험 코드까지 보려면 enabled = true 로 켠다.
+tasks.spotbugsTest {
+    enabled = false
 }

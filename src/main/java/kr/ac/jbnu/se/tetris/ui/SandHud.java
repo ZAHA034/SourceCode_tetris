@@ -128,10 +128,12 @@ final class SandHud {
 		int padX = (int) Math.round(0.4 * c);
 		g.setColor(Theme.TEXT);
 		displayNumber(g, String.valueOf(s.level()), 1.6 * c, x + padX, y + 2.65 * c, Theme.Align.LEFT);
-		double speed = SandRules.gravity(s.level()) / 1000.0;
+		int gravity = SandRules.gravity(s.level());
+		double speed = gravity / 1000.0;
 		g.setColor(Theme.LABEL);
+		// 초당 칸이 정수인지는 ms 단위 정수에서 그대로 판정한다 (부동소수 == 비교를 피한다).
 		Theme.Type.LABEL.draw(g,
-				String.format(Locale.ROOT, speed == Math.rint(speed) ? "초당 %.0f칸" : "초당 %.1f칸", speed),
+				String.format(Locale.ROOT, gravity % 1000 == 0 ? "초당 %.0f칸" : "초당 %.1f칸", speed),
 				Math.max(11, 0.46 * c), x + w - padX, y + 2.45 * c, Theme.Align.RIGHT);
 		double done;
 		if (s.level() >= SandRules.MAX_LEVEL) {
