@@ -933,7 +933,7 @@ class GamePanelTest {
 		lost.runToEnd(20 * 60_000);
 		String why = BattleResult.why(lost.s);
 		assertTrue(why.equals("꼭대기까지 쌓임") || why.equals("방해 줄에 밀려 넘침"), why);
-		assertTrue(BattleResult.unrecorded(lost.s), "기준 AI 판은 기록 안 함");
+		assertTrue(lost.s.unrecorded(), "기준 AI 판은 기록 안 함");
 		assertEquals("", BattleResult.recordDetail(lost.s));
 
 		// 학습한 AI 자리(기준 AI 가 아닌 두뇌)를 이긴 판: 이름을 붙인 이유와, 기록보다 빠른 승리
@@ -946,7 +946,7 @@ class GamePanelTest {
 				20261011L, save, model);
 		win.runToEnd(20 * 60_000);
 		assertEquals(kr.ac.jbnu.se.tetris.core.TimedMatch.Result.P1, win.s.result(), "사람 자리의 손이 초급 AI 를 이긴다");
-		assertFalse(BattleResult.unrecorded(win.s));
+		assertFalse(win.s.unrecorded());
 		assertTrue(BattleResult.why(win.s).startsWith("AI가 "), BattleResult.why(win.s));
 		assertTrue(win.s.newBest(), "기록보다 빠른 승리");
 		long sec = win.s.match.time() / 1000;

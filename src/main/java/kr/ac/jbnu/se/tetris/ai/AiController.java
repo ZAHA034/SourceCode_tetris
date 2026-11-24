@@ -220,18 +220,7 @@ public final class AiController {
 		if (onlyDown) {
 			return Input.HD;
 		}
-		switch (path.get(0)) {
-		case L:
-			return Input.L;
-		case R:
-			return Input.R;
-		case CW:
-			return Input.CW;
-		case CCW:
-			return Input.CCW;
-		default:
-			return Input.D;
-		}
+		return path.get(0).input();
 	}
 
 	// ------------------------------------------------------------------ 지표 (PLAN 4.3 실행 실패율)

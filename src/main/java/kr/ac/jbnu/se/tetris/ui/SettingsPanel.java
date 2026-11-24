@@ -132,10 +132,8 @@ final class SettingsPanel extends JPanel {
 	private static final int CAP_GAP = 6;
 	private static final int LABEL_W = 116;
 	private static final int RIGHT_X = 656;
-	private static final KeyAction[] PIECE_ACTIONS = { KeyAction.MOVE_LEFT, KeyAction.MOVE_RIGHT, KeyAction.SOFT_DROP,
-			KeyAction.HARD_DROP, KeyAction.ROTATE_CW, KeyAction.ROTATE_CCW, KeyAction.HOLD };
-	private static final KeyAction[] SCREEN_ACTIONS = { KeyAction.PAUSE, KeyAction.MENU, KeyAction.RETRY,
-			KeyAction.FULLSCREEN, KeyAction.OBSTRUCT };
+	private static final KeyAction[] PIECE_ACTIONS = KeyAction.pieceActions();
+	private static final KeyAction[] SCREEN_ACTIONS = KeyAction.screenActions();
 
 	/** 막대 하나: 값의 범위, 한 칸, 기본값, 단위, 설정에서 읽고 쓰기. */
 	private record Slider(int min, int max, int step, int def, String unit, ToIntFunction<UserSettings> get,

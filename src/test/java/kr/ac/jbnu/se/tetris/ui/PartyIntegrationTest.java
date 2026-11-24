@@ -6,9 +6,13 @@ import java.awt.image.BufferedImage;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import kr.ac.jbnu.se.tetris.ai.AiCatalog;
+import kr.ac.jbnu.se.tetris.ai.BaselineScorer;
+import kr.ac.jbnu.se.tetris.ai.Brain;
+import kr.ac.jbnu.se.tetris.ai.Chooser;
 import kr.ac.jbnu.se.tetris.core.GameModel;
 import kr.ac.jbnu.se.tetris.settings.KeyAction;
 import kr.ac.jbnu.se.tetris.settings.KeyBindings;
+import kr.ac.jbnu.se.tetris.settings.SaveData;
 
 class PartyIntegrationTest {
     static GameSession session(AiCatalog catalog, boolean versus) {
@@ -128,6 +132,34 @@ class PartyIntegrationTest {
                     try {assertDoesNotThrow(() -> panel.printAll(g));} finally {g.dispose();}
                 }
             } finally {session.stop();}
+        }
+    }
+
+    /**
+     * 되돌이 시험: 특수 규칙이 판을 바꾸면 전적에 남지 않으므로 결과 카드도 "기록 안 함" 이어야 한다.
+     * 예전에는 GameSession.recordPlay 만 partyAltered 를 보고 결과 카드의 판정에는 빠져 있어서,
+     * 저장은 안 되는데 카드는 아무 말도 하지 않았다. 기준 AI 가 아닌 판으로 세워야 판정이 공허하지 않다.
+     */
+    @Test void partyAlteredGameIsShownAsUnrecorded() {
+        String before=System.getProperty("tetris.party");
+        System.setProperty("tetris.party","true");
+        try(AiCatalog catalog=AiCatalog.load(Path.of("missing-party-test"))) {
+            AiCatalog.Choice model=new AiCatalog.Choice(
+                new Brain(new BaselineScorer(),0,null,Chooser.rng(17L,2)),"시험",null); // fallback 없음 = 기준 AI 아님
+            BattleScreens.Rig r=new BattleScreens.Rig(
+                GameSession.Settings.versus(catalog.difficulties().get(0),catalog.personas().get(0)),
+                catalog,17L,SaveData.inMemory(),model);
+            try {
+                while(r.s.match.time()<15000)r.s.match.tick(null,null);
+                r.sync();
+                assertFalse(r.s.unrecorded(),"기준 AI 가 아닌 판은 전적에 남는다");
+                r.s.requestParty();
+                r.step();
+                assertTrue(r.s.party.changed(),"특수 규칙이 판을 바꿨다");
+                assertTrue(r.s.unrecorded(),"특수 규칙이 발동한 판은 결과 카드가 '기록 안 함' 을 표시해야 한다");
+            } finally {r.s.stop();}
+        } finally {
+            if(before==null)System.clearProperty("tetris.party"); else System.setProperty("tetris.party",before);
         }
     }
 }

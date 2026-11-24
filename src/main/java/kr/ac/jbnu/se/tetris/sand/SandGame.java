@@ -197,7 +197,7 @@ public final class SandGame implements SandView {
 				if (input == Input.H) {
 					holdNow();
 				} else if (input != null) {
-					move(op(input));
+					move(input.op());
 				}
 				fall();
 				lockDelay();
@@ -208,23 +208,6 @@ public final class SandGame implements SandView {
 		}
 		if (piece != null && !over) {
 			settle(); // 모래가 흘러 받침이 사라졌거나 새로 생겼는지
-		}
-	}
-
-	private static Op op(Input input) {
-		switch (input) {
-		case L:
-			return Op.L;
-		case R:
-			return Op.R;
-		case CW:
-			return Op.CW;
-		case CCW:
-			return Op.CCW;
-		case D:
-			return Op.D;
-		default:
-			throw new IllegalArgumentException(input.name());
 		}
 	}
 

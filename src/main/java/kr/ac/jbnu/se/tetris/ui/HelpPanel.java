@@ -79,10 +79,8 @@ final class HelpPanel extends JPanel {
 	private static final int BOTTOM_H = 132;
 
 	/** 조작 카드에 보이는 동작 (블록 조작 다음에 화면 조작). */
-	private static final KeyAction[] PIECE_ACTIONS = { KeyAction.MOVE_LEFT, KeyAction.MOVE_RIGHT, KeyAction.SOFT_DROP,
-			KeyAction.HARD_DROP, KeyAction.ROTATE_CW, KeyAction.ROTATE_CCW, KeyAction.HOLD };
-	private static final KeyAction[] SCREEN_ACTIONS = { KeyAction.PAUSE, KeyAction.MENU, KeyAction.RETRY,
-			KeyAction.OBSTRUCT, KeyAction.FULLSCREEN };
+	private static final KeyAction[] PIECE_ACTIONS = KeyAction.pieceActions();
+	private static final KeyAction[] SCREEN_ACTIONS = KeyAction.screenActions();
 
 	/** 제목 아래 한 줄: 조작 표의 "메뉴·기권" 이 한 번에 기권하는지 알 수 없어서, 기권 규칙과 "같은 판 다시" 를 짧게. */
 	static final String SUBTITLE = "사람 대 AI는 Esc를 두 번 누르면 기권(패배)이에요 · 같은 판 다시는 같은 블록 순서로 한 판 더";

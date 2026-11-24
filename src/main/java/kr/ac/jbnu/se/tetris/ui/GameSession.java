@@ -1357,6 +1357,15 @@ final class GameSession {
 		return loadedAsBaseline(i) || noticeAt[i] >= 0;
 	}
 
+	/**
+	 * 이 판이 플레이 기록(전적)에 남지 않는가: 특수 규칙이 판을 바꿨거나, 사람 대 AI 에서 AI 가 기준 AI 로 뒀다.
+	 * {@link #recordPlay()} 가 판을 거르는 조건이자 결과 카드의 "기록 안 함" 표시가 보는 조건이다 —
+	 * 두 곳이 어긋나지 않도록 판정은 여기 한 곳에만 둔다. lock 을 잡고 부른다.
+	 */
+	boolean unrecorded() {
+		return partyAltered || settings.versusAi() && baseline(1);
+	}
+
 	/** 자리 i 의 AI 가 처음부터 기준 AI 로 대신 두는가: 모델 묶음을 읽지 못했거나 고른 모델을 불러오지 못했다. */
 	private boolean loadedAsBaseline(int i) {
 		return settings.ai(i) != null && catalogProblem != null || choices[i] != null && choices[i].fallback() != null;
@@ -1502,20 +1511,20 @@ final class GameSession {
 	 * 바로 전의 기록과 비교한다: 다른 창이 그사이 파일에 남긴 판도 그 안에 있다({@link SaveData#updateRecords} 가 다시 읽는다).
 	 */
 	private void recordPlay() {
-		if (partyAltered || save == null || failure != null) {
+		if (save == null || failure != null) {
 			return;
 		}
 		long time;
 		TimedMatch.Result result;
 		int lines;
-		boolean fallback;
+		boolean skip;
 		synchronized (lock) {
 			time = match.time();
 			result = result();
 			lines = match.player(0).game().linesTotal();
-			fallback = settings.mode() == Mode.VERSUS && baseline(1);
+			skip = unrecorded();
 		}
-		if (time <= 0 || result == TimedMatch.Result.NONE || fallback || !recorded.compareAndSet(false, true)) {
+		if (time <= 0 || result == TimedMatch.Result.NONE || skip || !recorded.compareAndSet(false, true)) {
 			return;
 		}
 		try {

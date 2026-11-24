@@ -23,12 +23,13 @@ public enum KeyAction {
 	ROTATE_CW("rotate_cw", "시계 회전", true, KeyEvent.VK_UP, KeyEvent.VK_X),
 	ROTATE_CCW("rotate_ccw", "반시계 회전", true, KeyEvent.VK_Z, KeyEvent.VK_CONTROL),
 	HOLD("hold", "홀드", true, KeyEvent.VK_C, KeyEvent.VK_SHIFT),
-    OBSTRUCT("obstruct", "방해 블록", false, KeyEvent.VK_B),
 	PAUSE("pause", "일시정지", false, KeyEvent.VK_P),
 	/** 혼자 연습은 바로 메뉴로, 대전은 2초 안에 한 번 더 누르면 기권, 결과 화면에서는 메뉴로. */
 	MENU("menu", "메뉴·기권", false, KeyEvent.VK_ESCAPE),
 	/** 결과 화면에서 같은 설정으로 한 판 더. */
 	RETRY("retry", "다시 하기", false, KeyEvent.VK_ENTER, KeyEvent.VK_R),
+	/** 대전에서 상대에게 방해 블록 한 칸 (특수 규칙). */
+	OBSTRUCT("obstruct", "방해 블록", false, KeyEvent.VK_B),
 	/** 창 어디서나 듣는다(메뉴 화면 포함). */
 	FULLSCREEN("fullscreen", "전체 화면", false, KeyEvent.VK_F11);
 
@@ -70,6 +71,21 @@ public enum KeyAction {
 	/** 기본 키 (바꿀 수 없는 목록, 첫 키가 대표 키). */
 	public List<Integer> defaultKeys() {
 		return defaultKeys;
+	}
+
+	/**
+	 * 설정 화면·도움말이 보여 주는 블록 조작. 보여 주는 차례는 이 열거형의 선언 순서다.
+	 * <p>
+	 * 예전에는 두 화면이 각자 배열을 들고 있었고 {@link #screenActions()} 쪽은 이미 차례가 서로 달랐다.
+	 * 목록을 여기서 파생시키면 동작을 더해도 두 화면이 다시 어긋날 수 없다.
+	 */
+	public static KeyAction[] pieceActions() {
+		return Arrays.stream(values()).filter(KeyAction::controlsPiece).toArray(KeyAction[]::new);
+	}
+
+	/** 설정 화면·도움말이 보여 주는 화면 조작 (블록 조작이 아닌 나머지). 보여 주는 차례는 선언 순서다. */
+	public static KeyAction[] screenActions() {
+		return Arrays.stream(values()).filter(a -> !a.controlsPiece()).toArray(KeyAction[]::new);
 	}
 
 	/** {@link #id()} 로 찾는다. 없으면 null. */

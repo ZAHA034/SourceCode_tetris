@@ -395,7 +395,7 @@ class SandPanelTest {
 			BufferedImage img = paint(panel, wh[0], wh[1]);
 			int c = panel.boardBounds().width / SandRules.COLS;
 			Graphics2D g = img.createGraphics();
-			double keys = BattleResult.keysWidth(g, hints, c);
+			double keys = Theme.keysWidth(g, hints, c);
 			g.dispose();
 			Rectangle left = panel.button(SandCards.RETRY);
 			Rectangle right = panel.button(SandCards.MENU);

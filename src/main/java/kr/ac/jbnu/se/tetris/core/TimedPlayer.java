@@ -23,21 +23,16 @@ public final class TimedPlayer {
 	public enum Input {
 		L, R, CW, CCW, D, HD, H;
 
-		Op op() {
-			switch (this) {
-			case L:
-				return Op.L;
-			case R:
-				return Op.R;
-			case CW:
-				return Op.CW;
-			case CCW:
-				return Op.CCW;
-			case D:
-				return Op.D;
-			default:
-				throw new IllegalStateException(name() + " 은 이동 조작이 아님");
-			}
+		/** 배치 탐색의 조작으로. 하드드롭·홀드는 탐색 간선이 아니라 예외다. 되돌림: {@link Op#input()}. */
+		public Op op() {
+			return switch (this) {
+				case L -> Op.L;
+				case R -> Op.R;
+				case CW -> Op.CW;
+				case CCW -> Op.CCW;
+				case D -> Op.D;
+				case HD, H -> throw new IllegalStateException(name() + " 은 이동 조작이 아님");
+			};
 		}
 	}
 

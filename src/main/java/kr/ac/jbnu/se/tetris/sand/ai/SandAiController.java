@@ -270,7 +270,7 @@ public final class SandAiController {
 			}
 			Op op = reach.first(target.rotation(), target.x());
 			if (op != null) {
-				return input(op);
+				return op.input();
 			}
 		}
 		// 목표에 닿았다 (중력으로 내려왔어도 회전과 박스 열이 같으면 같은 자리에 놓인다)
@@ -332,21 +332,6 @@ public final class SandAiController {
 				switchedThisPiece = true;
 				failed++;
 			}
-		}
-	}
-
-	private static Input input(Op op) {
-		switch (op) {
-		case L:
-			return Input.L;
-		case R:
-			return Input.R;
-		case CW:
-			return Input.CW;
-		case CCW:
-			return Input.CCW;
-		default:
-			return Input.D;
 		}
 	}
 

@@ -214,7 +214,7 @@ final class SandCards {
 		String meta = OVER_REASON + "  ·  " + record + "  ·  " + SandPanel.clockMs(s.time());
 		double metaPx = Math.max(12, 0.5 * c);
 		String[][] hints = BattleResult.keyHints(session.human.keys());
-		double cw = Math.max(14 * c, Math.max(BattleResult.keysWidth(g, hints, c), Theme.Type.BODY.width(g, meta, metaPx))
+		double cw = Math.max(14 * c, Math.max(Theme.keysWidth(g, hints, c), Theme.Type.BODY.width(g, meta, metaPx))
 				+ 1.6 * c); // 키 안내와 이유 줄이 카드 안에 들어가게 (대전 결과 카드와 같은 방법)
 		double ch = 15.6 * c;
 		double x = (w - cw) / 2;

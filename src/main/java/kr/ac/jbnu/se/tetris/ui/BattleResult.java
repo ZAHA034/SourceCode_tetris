@@ -3,7 +3,6 @@ package kr.ac.jbnu.se.tetris.ui;
 import java.awt.Color;
 import java.awt.Composite;
 import java.awt.Font;
-import java.awt.FontMetrics;
 import java.awt.GradientPaint;
 import java.awt.Graphics2D;
 import java.awt.event.KeyEvent;
@@ -104,16 +103,6 @@ final class BattleResult {
 		return out.toArray(new String[0][]);
 	}
 
-	/** {@link Theme#keys} 가 그릴 키 안내 한 줄의 너비 (같은 글꼴, 같은 간격). */
-	static double keysWidth(Graphics2D g, String[][] keys, int c) {
-		FontMetrics fm = g.getFontMetrics(Theme.font(Math.max(13, 0.48 * c), true));
-		double total = -0.9 * c;
-		for (String[] k : keys) {
-			total += fm.stringWidth(k[0]) + 0.6 * c + 0.25 * c + fm.stringWidth(k[1]) + 0.9 * c;
-		}
-		return total;
-	}
-
 	/** 표의 한 줄. {@code lowerBetter} 면 작은 값이 낫다 (받은 줄). */
 	private record Row(String label, double a, double b, boolean decimals, boolean lowerBetter) {
 	}
@@ -132,7 +121,7 @@ final class BattleResult {
 		BattleOverlay.veil(g, width, height, 0.62 * in);
 		KeyBindings keys = s.human.keys();
 		String[][] hints = keyHints(keys);
-		double w = Math.max((vs ? 18 : 13.5) * c, keysWidth(g, hints, c) + 1.6 * c); // 키 안내가 카드 안에 들어가게
+		double w = Math.max((vs ? 18 : 13.5) * c, Theme.keysWidth(g, hints, c) + 1.6 * c); // 키 안내가 카드 안에 들어가게
 		double h = (vs ? 19 : 16.6) * c;
 		double x = (width - w) / 2;
 		double y = (height - h) / 2;
@@ -155,7 +144,7 @@ final class BattleResult {
 		title(g, s, cx, y + 2.3 * c, c, ms, motion, tc, card);
 		String why = why(s);
 		String meta = (why.isEmpty() ? "" : why + "  ·  ") + clock(s.match.time()) + "  ·  시드 " + s.seed
-				+ (unrecorded(s) ? "  ·  기록 안 함" : "");
+				+ (s.unrecorded() ? "  ·  기록 안 함" : "");
 		g.setColor(Theme.LABEL);
 		Theme.Type.BODY.draw(g, meta, 0.5 * c, cx, y + 3.2 * c, Theme.Align.CENTER);
 		double count = Motion.easeOutCubic(Motion.clamp01((ms - 120) / (double) COUNT_MS));
@@ -199,14 +188,6 @@ final class BattleResult {
 	private static String clock(long ms) {
 		long sec = ms / 1000;
 		return String.format(Locale.ROOT, "%d:%02d", sec / 60, sec % 60);
-	}
-
-	/**
-	 * 이 판이 플레이 기록(전적)에 남지 않는가: 기준 AI 가 둔 사람 대 AI 판(모델을 불러오지 못했거나 판 도중 바뀜,
-	 * {@code GameSession.recordPlay} 와 같은 조건). lock 을 잡고 부른다.
-	 */
-	static boolean unrecorded(GameSession s) {
-		return s.settings.versusAi() && s.baseline(1);
 	}
 
 	/**
