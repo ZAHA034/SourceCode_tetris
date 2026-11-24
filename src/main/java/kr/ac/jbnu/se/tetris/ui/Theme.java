@@ -468,9 +468,10 @@ final class Theme {
 			char ch = s.charAt(i);
 			int cw = fm.charWidth(ch);
 			if (tabular && ch >= '0' && ch <= '9') {
-				g.drawString(glyph(ch), px + (digit - cw) / 2, py);
+				g.drawString(glyph(ch), px + (digit - cw) / 2.0f, py);
 				px += digit;
 			} else {
+
 				if (ch != ' ') {
 					g.drawString(glyph(ch), px, py);
 				}

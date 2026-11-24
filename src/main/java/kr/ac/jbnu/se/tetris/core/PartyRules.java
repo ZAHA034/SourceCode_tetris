@@ -57,7 +57,7 @@ public final class PartyRules {
         if (match.size() != 2 || match.isOver() || player < 0 || player > 1 || player==1 && !aiAttack) return false;
         if (cooldown(player, match.time()) > 0) { message = "방해 블록 재사용 대기 중"; return false; }
         // Separate deterministic stream: do not consume the piece/garbage random sequence.
-        int column = Math.floorMod(match.time() / OBSTACLE_COOLDOWN_MS + player * 3, Grid.WIDTH);
+        int column = Math.floorMod(match.time() / OBSTACLE_COOLDOWN_MS + player * 3L, Grid.WIDTH);
         if (!obstruct(match.player(1-player), column)) {
             message = "방해 블록 취소: 안전하게 놓을 자리가 없거나 줄 삭제 대기 중";
             return false;

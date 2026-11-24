@@ -130,6 +130,9 @@ public final class TimedRecorder {
 		boolean interrupted = Thread.interrupted(); // 쓰는 동안은 지워 둔다 (끝나면 되돌린다)
 		try {
 			Path dir = file.toAbsolutePath().getParent();
+			if (dir == null) {
+				throw new IOException("대전 기록 파일의 상위 폴더를 찾을 수 없습니다: " + file);
+			}
 			Files.createDirectories(dir);
 			byte[] line = (MAPPER.writeValueAsString(record) + "\n").getBytes(StandardCharsets.UTF_8);
 			Path tmp = Files.createTempFile(dir, "." + file.getFileName() + ".", PART);

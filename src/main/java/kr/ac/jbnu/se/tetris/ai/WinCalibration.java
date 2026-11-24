@@ -207,7 +207,11 @@ public final class WinCalibration {
 
 	/** 모델 파일의 보정 파일 경로: 같은 폴더의 {@code <확장자를 뺀 이름>_calibration.json}. */
 	public static Path fileFor(Path model) {
-		String name = model.getFileName().toString();
+		Path fileName = model.getFileName();
+		if (fileName == null) {
+			throw new IllegalArgumentException("모델 파일명이 없는 경로입니다: " + model);
+		}
+		String name = fileName.toString();
 		int dot = name.lastIndexOf('.');
 		return model.resolveSibling((dot > 0 ? name.substring(0, dot) : name) + SUFFIX);
 	}
