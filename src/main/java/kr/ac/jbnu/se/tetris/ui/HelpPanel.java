@@ -220,19 +220,19 @@ final class HelpPanel extends JPanel {
 	private static AttackRow row(String name, Spin spin, int maxLines) {
 		int[] a = { -1, -1, -1, -1 };
 		for (int lines = 1; lines <= maxLines; lines++) {
-			a[lines - 1] = Attack.breakdown(-1, false, lines, spin, false)[0];
+			a[lines - 1] = Attack.breakdown(-1, false, lines, spin, false).base();
 		}
 		return new AttackRow(name, a);
 	}
 
 	/** B2B 보너스 (테트리스·T-spin 을 이어 갈 때). */
 	static int b2bBonus() {
-		return Attack.breakdown(-1, true, 4, Spin.NONE, false)[1];
+		return Attack.breakdown(-1, true, 4, Spin.NONE, false).b2b();
 	}
 
 	/** 퍼펙트 클리어 보너스. */
 	static int perfectClearBonus() {
-		return Attack.breakdown(-1, false, 1, Spin.NONE, true)[3];
+		return Attack.breakdown(-1, false, 1, Spin.NONE, true).perfectClear();
 	}
 
 	/** 콤보 보너스를 같은 값끼리 묶은 것: 1·2 +1, 3·4 +2, … 마지막 묶음은 그 위로 모두. */
@@ -240,7 +240,7 @@ final class HelpPanel extends JPanel {
 		int maxShown = 40; // 이만큼 보면 보너스가 더 오르지 않는다(표의 끝)
 		int[] bonus = new int[maxShown + 1];
 		for (int k = 1; k <= maxShown; k++) { // 화면의 "k COMBO" = 놓기 전 콤보 k - 1
-			bonus[k] = Attack.breakdown(k - 1, false, 1, Spin.NONE, false)[2];
+			bonus[k] = Attack.breakdown(k - 1, false, 1, Spin.NONE, false).combo();
 		}
 		List<ComboGroup> out = new ArrayList<>();
 		int start = 1;

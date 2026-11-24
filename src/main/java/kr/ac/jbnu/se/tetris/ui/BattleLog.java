@@ -7,6 +7,7 @@ import java.awt.Graphics2D;
 import java.awt.geom.AffineTransform;
 import java.util.List;
 
+import kr.ac.jbnu.se.tetris.core.Attack;
 import kr.ac.jbnu.se.tetris.core.PieceType;
 import kr.ac.jbnu.se.tetris.core.Spin;
 
@@ -34,12 +35,12 @@ final class BattleLog {
 
 	/** 이 지우기를 보이는 시간 (ms). */
 	static long holdMs(GameSession.Tally t) {
-		int[] parts = t.clearParts;
-		boolean breakdown = t.clearAttack != parts[0];
+		Attack.Breakdown parts = t.clearParts;
+		boolean breakdown = t.clearAttack != parts.base();
 		if (breakdown || t.clearAttack - t.clearSent > 0) {
 			return 2600;
 		}
-		boolean big = t.clearLines == 4 || t.clearSpin != Spin.NONE || parts[1] > 0 || t.clearCombo >= 1 || parts[3] > 0;
+		boolean big = t.clearLines == 4 || t.clearSpin != Spin.NONE || parts.b2b() > 0 || t.clearCombo >= 1 || parts.perfectClear() > 0;
 		return big ? 2000 : 1200;
 	}
 
@@ -57,7 +58,7 @@ final class BattleLog {
 		double y = geo.top() + 4.7 * c;
 		Composite base = g.getComposite();
 		int b2b = b2bStreak(s, i, t);
-		int[] parts = t.clearParts;
+		Attack.Breakdown parts = t.clearParts;
 
 		// 머리말 "T-SPIN" / "T-SPIN MINI"
 		if (t.clearSpin != Spin.NONE) {
@@ -75,7 +76,7 @@ final class BattleLog {
 		scaled(g, Theme.tracked(Theme.display(1.35 * c), 0.04), WORDS[Math.min(4, t.clearLines)], xr, y, k);
 		y += 0.9 * c;
 		// 퍼펙트 클리어 (두 줄)
-		if (parts[3] > 0) {
+		if (parts.perfectClear() > 0) {
 			g.setColor(Theme.GOLD);
 			g.setFont(Theme.display(1.0 * c));
 			y += 0.15 * c;
@@ -85,7 +86,7 @@ final class BattleLog {
 			y += 0.9 * c;
 		}
 		// B2B ×N (+60ms)
-		if (b2b > 0 || parts[1] > 0) {
+		if (b2b > 0 || parts.b2b() > 0) {
 			alpha(g, base, fade * Motion.clamp01((age - 60) / 60.0));
 			g.setColor(Theme.GOLD);
 			g.setFont(Theme.numeric(0.62 * c));
@@ -116,16 +117,16 @@ final class BattleLog {
 		Theme.text(g, t.clearLines + "줄 → 공격 " + t.clearAttack, xr, y, Theme.Align.RIGHT);
 		y += 0.7 * c;
 		double maxW = geo.cardW() - 0.2 * c;
-		if (t.clearAttack != parts[0]) { // 보너스가 있을 때만 내역
-			StringBuilder sb = new StringBuilder("기본 ").append(parts[0]);
-			if (parts[2] > 0) {
-				sb.append(" + 콤보 ").append(parts[2]);
+		if (t.clearAttack != parts.base()) { // 보너스가 있을 때만 내역
+			StringBuilder sb = new StringBuilder("기본 ").append(parts.base());
+			if (parts.combo() > 0) {
+				sb.append(" + 콤보 ").append(parts.combo());
 			}
-			if (parts[1] > 0) {
-				sb.append(" + B2B ").append(parts[1]);
+			if (parts.b2b() > 0) {
+				sb.append(" + B2B ").append(parts.b2b());
 			}
-			if (parts[3] > 0) {
-				sb.append(" + PC ").append(parts[3]);
+			if (parts.perfectClear() > 0) {
+				sb.append(" + PC ").append(parts.perfectClear());
 			}
 			g.setColor(Theme.LABEL);
 			g.setFont(Theme.font(0.46 * c, false));
@@ -196,7 +197,7 @@ final class BattleLog {
 	/** 퍼펙트 클리어만은 보드 가운데에 금색 띠로 2초 보인다 (끝의 0.5초에 옅어진다). */
 	static void perfect(Graphics2D g, GameSession.Tally t, BattleGeo geo, long now) {
 		long age = now - t.clearAt;
-		if (t.clearParts[3] <= 0 || age < 0 || age >= 2000) {
+		if (t.clearParts.perfectClear() <= 0 || age < 0 || age >= 2000) {
 			return;
 		}
 		int c = geo.c();

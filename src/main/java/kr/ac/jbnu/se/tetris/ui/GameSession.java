@@ -311,7 +311,7 @@ final class GameSession {
 		int clearAttack;
 		int clearSent;
 		int clearCombo = -1;
-		int[] clearParts = new int[4]; // 기본, B2B, 콤보, 퍼펙트 클리어 (Attack.breakdown)
+		Attack.Breakdown clearParts = Attack.Breakdown.none();
 		// 마지막으로 상대에게 보낸 공격 (날아가는 "+N" 표시)
 		long sentAt = -10_000;
 		int sentLines;
@@ -331,7 +331,7 @@ final class GameSession {
 		 * @param dropFrom 하드드롭이면 고정 전 블록의 맨 위 칸의 행, 아니면 -1
 		 */
 		void add(GameModel.LockResult r, GameModel g, long time, int dropFrom) {
-			int[] parts = Attack.breakdown(comboBefore, b2bBefore, r.lines(), r.spin(), r.perfectClear());
+			Attack.Breakdown parts = Attack.breakdown(comboBefore, b2bBefore, r.lines(), r.spin(), r.perfectClear());
 			boolean b2bContinued = b2bBefore && g.b2b() && r.lines() > 0; // B2B 대상이 이어졌다 (RULES 9.3)
 			if (r.lines() > 0) {
 				b2bStreak = b2bContinued ? b2bStreak + 1 : 0;
