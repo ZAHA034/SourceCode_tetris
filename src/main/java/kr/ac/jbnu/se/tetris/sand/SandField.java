@@ -454,6 +454,16 @@ public final class SandField {
 	 */
 	public int[] markSpans() {
 		thinCount = 0;
+		int rightColors = rightWallColors();
+		if (rightColors == 0) {
+			return NONE;
+		}
+		beginSpanVisit();
+		int marked = scanSpanningComponents(rightColors);
+		return flashMarkedGrains(marked);
+	}
+
+	private int rightWallColors() {
 		int rightColors = 0;
 		for (int y = 0; y < height; y++) {
 			short v = g[y * width + width - 1];
@@ -461,13 +471,17 @@ public final class SandField {
 				rightColors |= 1 << Grain.code(v);
 			}
 		}
-		if (rightColors == 0) {
-			return NONE;
-		}
+		return rightColors;
+	}
+
+	private void beginSpanVisit() {
 		if (++visitStamp == Integer.MAX_VALUE) {
 			Arrays.fill(visit, 0);
 			visitStamp = 1;
 		}
+	}
+
+	private int scanSpanningComponents(int rightColors) {
 		int tail = 0;
 		int marked = 0;
 		for (int y = 0; y < height; y++) {
@@ -492,31 +506,45 @@ public final class SandField {
 				if (cx == width - 1) {
 					reached = true;
 				}
-				for (int ny = Math.max(cy - 1, 0); ny <= Math.min(cy + 1, height - 1); ny++) {
-					for (int nx = Math.max(cx - 1, 0); nx <= Math.min(cx + 1, width - 1); nx++) {
-						int n = ny * width + nx;
-						if (visit[n] == visitStamp) {
-							continue;
-						}
-						short w = g[n];
-						if (w == Grain.EMPTY || Grain.flashing(w) || Grain.code(w) != color) {
-							continue;
-						}
-						visit[n] = visitStamp;
-						queue[tail++] = n;
-					}
-				}
+				tail = enqueueMatchingNeighbors(cy, cx, color, tail);
 			}
 			if (reached) {
-				if (tail - start >= minClear) {
-					for (int k = start; k < tail; k++) {
-						marks[marked++] = queue[k];
-					}
-				} else {
-					keepThin(start, tail); // 양쪽 벽을 이었지만 아직 얇다: 남기고 자리만 적는다
-				}
+				marked = recordSpanningComponent(start, tail, marked);
 			}
 		}
+		return marked;
+	}
+
+	private int enqueueMatchingNeighbors(int cy, int cx, int color, int tail) {
+		for (int ny = Math.max(cy - 1, 0); ny <= Math.min(cy + 1, height - 1); ny++) {
+			for (int nx = Math.max(cx - 1, 0); nx <= Math.min(cx + 1, width - 1); nx++) {
+				int n = ny * width + nx;
+				if (visit[n] == visitStamp) {
+					continue;
+				}
+				short w = g[n];
+				if (w == Grain.EMPTY || Grain.flashing(w) || Grain.code(w) != color) {
+					continue;
+				}
+				visit[n] = visitStamp;
+				queue[tail++] = n;
+			}
+		}
+		return tail;
+	}
+
+	private int recordSpanningComponent(int start, int tail, int marked) {
+		if (tail - start >= minClear) {
+			for (int k = start; k < tail; k++) {
+				marks[marked++] = queue[k];
+			}
+		} else {
+			keepThin(start, tail); // 양쪽 벽을 이었지만 아직 얇다: 남기고 자리만 적는다
+		}
+		return marked;
+	}
+
+	private int[] flashMarkedGrains(int marked) {
 		for (int k = 0; k < marked; k++) {
 			int i = marks[k];
 			g[i] = Grain.flash(g[i]);

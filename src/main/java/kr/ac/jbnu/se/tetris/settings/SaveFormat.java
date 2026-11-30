@@ -388,6 +388,27 @@ final class SaveFormat {
 	 * 받는다. 그래서 새 버전에서 동작이 늘어도 사용자가 바꾼 키는 남는다.
 	 */
 	private static KeyBindings readKeys(Map<String, String> all, List<String> warnings) {
+		Map<KeyAction, List<Integer>> found = readKeyEntries(all, warnings);
+		if (found.isEmpty()) {
+			return KeyBindings.defaults();
+		}
+		List<KeyBindings.Conflict> conflicts = KeyBindings.conflicts(found);
+		if (!conflicts.isEmpty()) {
+			warnings.add("키가 겹쳐 모든 키를 기본값으로: " + conflicts.get(0).message());
+			return KeyBindings.defaults();
+		}
+		if (!fillMissingBindings(found, warnings)) {
+			return KeyBindings.defaults();
+		}
+		String why = KeyBindings.problem(found);
+		if (why != null) {
+			warnings.add("키를 쓸 수 없어 모든 키를 기본값으로: " + why);
+			return KeyBindings.defaults();
+		}
+		return KeyBindings.of(found);
+	}
+
+	private static Map<KeyAction, List<Integer>> readKeyEntries(Map<String, String> all, List<String> warnings) {
 		Map<KeyAction, List<Integer>> found = new EnumMap<>(KeyAction.class);
 		for (Iterator<Map.Entry<String, String>> it = all.entrySet().iterator(); it.hasNext();) {
 			Map.Entry<String, String> e = it.next();
@@ -400,36 +421,37 @@ final class SaveFormat {
 				warnings.add("모르는 동작이라 버림: " + e.getKey());
 				continue;
 			}
-			List<Integer> list = new ArrayList<>();
-			for (String token : e.getValue().split(",")) {
-				if (token.isBlank()) {
-					continue;
-				}
-				int code = KeyNames.code(token);
-				if (code < 0 || !KeyNames.bindable(code) || !KeyBindings.allowed(a, code)) {
-					warnings.add(e.getKey() + ": 쓸 수 없는 키라 버림: " + token.strip());
-				} else if (list.contains(code)) {
-					continue;
-				} else if (list.size() >= KeyBindings.MAX_KEYS) {
-					warnings.add(e.getKey() + ": 키는 " + KeyBindings.MAX_KEYS + "개까지라 버림: " + token.strip());
-				} else {
-					list.add(code);
-				}
-			}
+			List<Integer> list = parseKeysForAction(a, e.getKey(), e.getValue(), warnings);
 			if (list.isEmpty()) {
 				warnings.add(e.getKey() + ": 쓸 수 있는 키가 없어 기본 키를 씀");
 			} else {
 				found.put(a, list);
 			}
 		}
-		if (found.isEmpty()) {
-			return KeyBindings.defaults();
+		return found;
+	}
+
+	private static List<Integer> parseKeysForAction(KeyAction a, String key, String value, List<String> warnings) {
+		List<Integer> list = new ArrayList<>();
+		for (String token : value.split(",")) {
+			if (token.isBlank()) {
+				continue;
+			}
+			int code = KeyNames.code(token);
+			if (code < 0 || !KeyNames.bindable(code) || !KeyBindings.allowed(a, code)) {
+				warnings.add(key + ": 쓸 수 없는 키라 버림: " + token.strip());
+			} else if (list.contains(code)) {
+				continue;
+			} else if (list.size() >= KeyBindings.MAX_KEYS) {
+				warnings.add(key + ": 키는 " + KeyBindings.MAX_KEYS + "개까지라 버림: " + token.strip());
+			} else {
+				list.add(code);
+			}
 		}
-		List<KeyBindings.Conflict> conflicts = KeyBindings.conflicts(found);
-		if (!conflicts.isEmpty()) {
-			warnings.add("키가 겹쳐 모든 키를 기본값으로: " + conflicts.get(0).message());
-			return KeyBindings.defaults();
-		}
+		return list;
+	}
+
+	private static boolean fillMissingBindings(Map<KeyAction, List<Integer>> found, List<String> warnings) {
 		Set<Integer> taken = new HashSet<>();
 		for (List<Integer> l : found.values()) {
 			taken.addAll(l);
@@ -438,34 +460,39 @@ final class SaveFormat {
 			if (found.containsKey(a)) {
 				continue;
 			}
-			List<Integer> free = new ArrayList<>();
-			for (int k : a.defaultKeys()) {
-				if (!taken.contains(k)) {
-					free.add(k);
-				}
-			}
-			if (free.isEmpty()) {
-				for (int k : SPARE_KEYS) {
-					if (!taken.contains(k) && KeyBindings.allowed(a, k)) {
-						free.add(k);
-						warnings.add(KEY_PREFIX + a.id() + ": 기본 키를 다른 동작이 써서 " + KeyNames.token(k) + " 를 줌");
-						break;
-					}
-				}
-			}
+			List<Integer> free = findAvailableFallbackKeys(a, taken, warnings);
 			if (free.isEmpty()) {
 				warnings.add(KEY_PREFIX + a.id() + ": 줄 키가 없어 모든 키를 기본값으로");
-				return KeyBindings.defaults();
+				return false;
 			}
 			found.put(a, free);
 			taken.addAll(free);
 		}
-		String why = KeyBindings.problem(found);
-		if (why != null) {
-			warnings.add("키를 쓸 수 없어 모든 키를 기본값으로: " + why);
-			return KeyBindings.defaults();
+		return true;
+	}
+
+	private static List<Integer> findAvailableFallbackKeys(KeyAction a, Set<Integer> taken, List<String> warnings) {
+		List<Integer> free = new ArrayList<>();
+		for (int k : a.defaultKeys()) {
+			if (!taken.contains(k)) {
+				free.add(k);
+			}
 		}
-		return KeyBindings.of(found);
+		if (free.isEmpty()) {
+			addFirstAvailableSpareKey(a, taken, free, warnings);
+		}
+		return free;
+	}
+
+	private static void addFirstAvailableSpareKey(KeyAction a, Set<Integer> taken, List<Integer> free,
+			List<String> warnings) {
+		for (int k : SPARE_KEYS) {
+			if (!taken.contains(k) && KeyBindings.allowed(a, k)) {
+				free.add(k);
+				warnings.add(KEY_PREFIX + a.id() + ": 기본 키를 다른 동작이 써서 " + KeyNames.token(k) + " 를 줌");
+				return;
+			}
+		}
 	}
 
 	private static MenuMemory readMenu(Map<String, String> all, List<String> warnings) {
@@ -501,51 +528,91 @@ final class SaveFormat {
 				continue;
 			}
 			it.remove();
-			String[] parts = e.getKey().substring(RECORD_PREFIX.length()).split("\\.", -1);
-			long value = digits(e.getValue().strip(), 18);
-			if (value < 0) {
-				warnings.add(e.getKey() + ": 0 이상의 수가 아니라 버림: " + e.getValue());
-				continue;
-			}
-			int field = -1;
-			long[] target = null;
-			if (parts.length == 3 && parts[0].equals("versus")) {
-				long level = digits(parts[1], 2);
-				field = indexOf(VERSUS_FIELDS, parts[2]);
-				if (level >= 0 && PlayRecords.validLevel((int) level) && field >= 0) {
-					target = versus.computeIfAbsent((int) level, x -> new long[VERSUS_FIELDS.length]);
-				}
-			} else if (parts.length == 3 && parts[0].equals("solo")) {
-				field = indexOf(SOLO_FIELDS, parts[2]);
-				if (PlayRecords.validSetup(parts[1]) && field >= 0) {
-					if (solo.containsKey(parts[1]) || solo.size() < PlayRecords.MAX_SOLO_SETUPS) {
-						target = solo.computeIfAbsent(parts[1], x -> new long[SOLO_FIELDS.length]);
-					} else {
-						warnings.add("혼자 연습 설정이 너무 많아 버림: " + e.getKey());
-						continue;
-					}
-				}
-			} else if (parts.length == 2 && parts[0].equals("sand")) {
-				field = indexOf(SAND_FIELDS, parts[1]);
-				target = field >= 0 ? sand : null;
-			}
-			if (target == null) {
-				warnings.add("모르는 기록이라 버림: " + e.getKey());
-			} else {
-				target[field] = value;
-			}
+			readRecordEntry(e.getKey(), e.getValue(), versus, solo, sand, warnings);
 		}
+		TreeMap<Integer, PlayRecords.Versus> vs = buildVersusRecords(versus);
+		TreeMap<String, PlayRecords.Solo> so = buildSoloRecords(solo);
+		PlayRecords.Sand sandRecord = buildSandRecord(sand, warnings);
+		return new PlayRecords(vs, so, sandRecord);
+	}
+
+	private static void readRecordEntry(String key, String rawValue, Map<Integer, long[]> versus,
+			Map<String, long[]> solo, long[] sand, List<String> warnings) {
+		String[] parts = key.substring(RECORD_PREFIX.length()).split("\\.", -1);
+		long value = digits(rawValue.strip(), 18);
+		if (value < 0) {
+			warnings.add(key + ": 0 이상의 수가 아니라 버림: " + rawValue);
+			return;
+		}
+		boolean handled = false;
+		if (parts.length == 3 && parts[0].equals("versus")) {
+			handled = readVersusRecord(parts, value, versus);
+		} else if (parts.length == 3 && parts[0].equals("solo")) {
+			handled = readSoloRecord(parts, value, solo, key, warnings);
+		} else if (parts.length == 2 && parts[0].equals("sand")) {
+			handled = readSandRecord(parts, value, sand);
+		}
+		if (!handled) {
+			warnings.add("모르는 기록이라 버림: " + key);
+		}
+	}
+
+	private static boolean readVersusRecord(String[] parts, long value, Map<Integer, long[]> versus) {
+		long level = digits(parts[1], 2);
+		int field = indexOf(VERSUS_FIELDS, parts[2]);
+		if (level >= 0 && PlayRecords.validLevel((int) level) && field >= 0) {
+			long[] target = versus.computeIfAbsent((int) level, x -> new long[VERSUS_FIELDS.length]);
+			target[field] = value;
+			return true;
+		}
+		return false;
+	}
+
+	/** true는 저장했거나 전용 경고와 함께 처리했음을 뜻함. */
+	private static boolean readSoloRecord(String[] parts, long value, Map<String, long[]> solo,
+			String key, List<String> warnings) {
+		int field = indexOf(SOLO_FIELDS, parts[2]);
+		if (!PlayRecords.validSetup(parts[1]) || field < 0) {
+			return false;
+		}
+		if (solo.containsKey(parts[1]) || solo.size() < PlayRecords.MAX_SOLO_SETUPS) {
+			long[] target = solo.computeIfAbsent(parts[1], x -> new long[SOLO_FIELDS.length]);
+			target[field] = value;
+		} else {
+			warnings.add("혼자 연습 설정이 너무 많아 버림: " + key);
+		}
+		return true;
+	}
+
+	private static boolean readSandRecord(String[] parts, long value, long[] sand) {
+		int field = indexOf(SAND_FIELDS, parts[1]);
+		if (field < 0) {
+			return false;
+		}
+		sand[field] = value;
+		return true;
+	}
+
+	private static TreeMap<Integer, PlayRecords.Versus> buildVersusRecords(Map<Integer, long[]> versus) {
 		TreeMap<Integer, PlayRecords.Versus> vs = new TreeMap<>();
 		for (Map.Entry<Integer, long[]> e : versus.entrySet()) {
 			long[] f = e.getValue();
 			vs.put(e.getKey(), new PlayRecords.Versus(toInt(f[0]), toInt(f[1]), toInt(f[2]), toInt(f[3]), toInt(f[4]),
 					f[5]));
 		}
+		return vs;
+	}
+
+	private static TreeMap<String, PlayRecords.Solo> buildSoloRecords(Map<String, long[]> solo) {
 		TreeMap<String, PlayRecords.Solo> so = new TreeMap<>();
 		for (Map.Entry<String, long[]> e : solo.entrySet()) {
 			long[] f = e.getValue();
 			so.put(e.getKey(), new PlayRecords.Solo(toInt(f[0]), toInt(f[1]), f[2], f[3]));
 		}
+		return so;
+	}
+
+	private static PlayRecords.Sand buildSandRecord(long[] sand, List<String> warnings) {
 		PlayRecords.Sand sandRecord = new PlayRecords.Sand(toInt(sand[0]), sand[1], toInt(sand[2]));
 		if (!sandRecord.equals(PlayRecords.Sand.NONE) && sand[3] != PlayRecords.SAND_RULES) {
 			// 모래 규칙이 바뀌었다 (rules 칸이 없으면 그것을 적기 전의 sand-0.1·0.2): 점수의 뜻이 달라 모래 기록만 새로 시작한다
@@ -553,7 +620,7 @@ final class SaveFormat {
 					+ sandRecord);
 			sandRecord = PlayRecords.Sand.NONE;
 		}
-		return new PlayRecords(vs, so, sandRecord);
+		return sandRecord;
 	}
 
 	private static int indexOf(String[] names, String name) {
