@@ -196,7 +196,11 @@ public final class SaveData {
 		}
 		try {
 			byte[] bytes = SaveFormat.write(settings, records).getBytes(StandardCharsets.UTF_8);
-			Files.createDirectories(file.toAbsolutePath().getParent());
+			Path dir = file.toAbsolutePath().getParent();
+			if (dir == null) {
+				throw new IOException("설정 파일의 부모 폴더가 없습니다: " + file);
+			}
+			Files.createDirectories(dir);
 			writeAtomically(file, bytes);
 			known = bytes;
 			saveProblem = null;
@@ -467,6 +471,9 @@ public final class SaveData {
 	/** 같은 폴더의 임시 파일에 다 쓰고 디스크에 내린 뒤 이름을 바꿔 끼운다. */
 	static void writeAtomically(Path target, byte[] bytes) throws IOException {
 		Path dir = target.toAbsolutePath().getParent();
+		if (dir == null) {
+			throw new IOException("저장 대상의 부모 폴더가 없습니다: " + target);
+		}
 		Path tmp = Files.createTempFile(dir, target.getFileName() + ".", ".tmp");
 		try {
 			try (FileChannel ch = FileChannel.open(tmp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
@@ -513,6 +520,9 @@ public final class SaveData {
 	/** 쓰다가 꺼져 남은 오래된 임시 파일({@code settings.properties.*.tmp})을 지운다. 실패해도 계속한다. */
 	private static void removeStaleTemporaries(Path file) {
 		Path dir = file.toAbsolutePath().getParent();
+		if (dir == null) {
+			return;
+		}
 		String prefix = file.getFileName() + ".";
 		long cutoff = System.currentTimeMillis() - STALE_TMP_MS;
 		try (DirectoryStream<Path> s = Files.newDirectoryStream(dir, p -> {

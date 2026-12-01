@@ -714,78 +714,102 @@ final class SandPanel extends JPanel {
 		s.copyGrains(grains);
 		int off = SandRules.DRAW_TOP * GW;
 		int[] base = colors.table(SandFx.restMix(m));
+		paintBaseGrains(off, base);
+		applyThinHighlight(s, now, m, calm, thin, off);
+		applyClearFlash(now, m, calm, off);
+		paintActivePiece(s, base);
+		applyGameOverFade(overAge, off);
+	}
+
+	private void paintBaseGrains(int off, int[] base) {
 		for (int i = 0; i < pixels.length; i++) {
 			short v = grains[off + i];
 			pixels[i] = v == Grain.EMPTY ? 0 : base[Grain.look(v)];
 		}
+	}
+
+	private void applyThinHighlight(SandSnapshot s, long now, double m, boolean calm, double thin, int off) {
 		Arrays.fill(wallLeft, (byte) 0);
 		Arrays.fill(wallRight, (byte) 0);
-		if (thin > 0) {
-			int n = s.thinGrains();
-			s.copyThin(thinCells);
-			for (int x = 0; x < GW; x++) {
-				thinMix[x] = (int) Math.round(256 * thin * SandFx.thinMix(x, now, m, calm));
+		if (!(thin > 0)) {
+			return;
+		}
+		int n = s.thinGrains();
+		s.copyThin(thinCells);
+		for (int x = 0; x < GW; x++) {
+			thinMix[x] = (int) Math.round(256 * thin * SandFx.thinMix(x, now, m, calm));
+		}
+		for (int k = 0; k < n; k++) {
+			int idx = thinCells[k];
+			if (idx < off) {
+				continue; // 그리지 않는 킥 여유
 			}
-			for (int k = 0; k < n; k++) {
-				int idx = thinCells[k];
-				if (idx < off) {
-					continue; // 그리지 않는 킥 여유
-				}
-				int gy = idx / GW;
-				int gx = idx - gy * GW;
-				pixels[idx - off] = SandColors.blend(pixels[idx - off], 0xFFFFFFFF, thinMix[gx]);
-				if (gx == 0) {
-					wallLeft[gy - SandRules.DRAW_TOP] = (byte) Grain.code(grains[idx]);
-				} else if (gx == GW - 1) {
-					wallRight[gy - SandRules.DRAW_TOP] = (byte) Grain.code(grains[idx]);
+			int gy = idx / GW;
+			int gx = idx - gy * GW;
+			pixels[idx - off] = SandColors.blend(pixels[idx - off], 0xFFFFFFFF, thinMix[gx]);
+			if (gx == 0) {
+				wallLeft[gy - SandRules.DRAW_TOP] = (byte) Grain.code(grains[idx]);
+			} else if (gx == GW - 1) {
+				wallRight[gy - SandRules.DRAW_TOP] = (byte) Grain.code(grains[idx]);
+			}
+		}
+	}
+
+	private void applyClearFlash(long now, double m, boolean calm, int off) {
+		if (!(m > 0)) {
+			return;
+		}
+		for (SandSession.ClearFx f : clears) {
+			long age = now - f.at();
+			if (age < 0 || age >= SandRules.FLASH_MS) {
+				continue;
+			}
+			int[] table = colors.table(SandFx.pulseMix(age, m, calm));
+			for (int k = 0; k < f.grains(); k++) {
+				int idx = f.cell(k);
+				short v = grains[idx];
+				if (idx >= off && Grain.flashing(v)) {
+					pixels[idx - off] = table[Grain.look(v)];
 				}
 			}
 		}
-		if (m > 0) {
-			for (SandSession.ClearFx f : clears) {
-				long age = now - f.at();
-				if (age < 0 || age >= SandRules.FLASH_MS) {
-					continue;
-				}
-				int[] table = colors.table(SandFx.pulseMix(age, m, calm));
-				for (int k = 0; k < f.grains(); k++) {
-					int idx = f.cell(k);
-					short v = grains[idx];
-					if (idx >= off && Grain.flashing(v)) {
-						pixels[idx - off] = table[Grain.look(v)];
-					}
-				}
-			}
-		}
+	}
+
+	private void paintActivePiece(SandSnapshot s, int[] base) {
 		PieceState p = s.piece();
-		if (p != null) {
-			s.pieceGrains(pieceGrains);
-			int[][] cells = p.cells();
-			for (int k = 0; k < cells.length; k++) {
-				for (int oy = 0; oy < G; oy++) {
-					int gy = cells[k][0] * G + oy - SandRules.DRAW_TOP;
-					if (gy < 0 || gy >= DRAWN) {
-						continue; // 그리지 않는 킥 여유(칸 0~1 행)
-					}
-					for (int ox = 0; ox < G; ox++) {
-						pixels[gy * GW + cells[k][1] * G + ox] = base[Grain.look(pieceGrains[(k * G + oy) * G + ox])];
-					}
+		if (p == null) {
+			return;
+		}
+		s.pieceGrains(pieceGrains);
+		int[][] cells = p.cells();
+		for (int k = 0; k < cells.length; k++) {
+			for (int oy = 0; oy < G; oy++) {
+				int gy = cells[k][0] * G + oy - SandRules.DRAW_TOP;
+				if (gy < 0 || gy >= DRAWN) {
+					continue; // 그리지 않는 킥 여유(칸 0~1 행)
+				}
+				for (int ox = 0; ox < G; ox++) {
+					pixels[gy * GW + cells[k][1] * G + ox] = base[Grain.look(pieceGrains[(k * G + oy) * G + ox])];
 				}
 			}
 		}
-		if (overAge > SandFx.OVER_HOLD_MS) {
-			for (int y = 0; y < DRAWN; y++) {
-				int wgt = SandFx.greyAt(y, overAge);
-				if (wgt <= 0) {
-					continue;
-				}
-				for (int x = 0; x < GW; x++) {
-					int i = y * GW + x;
-					short v = grains[off + i];
-					if (v != Grain.EMPTY) {
-						int grey = colors.grey(Grain.look(v));
-						pixels[i] = wgt >= 256 ? grey : SandColors.blend(pixels[i], grey, wgt);
-					}
+	}
+
+	private void applyGameOverFade(long overAge, int off) {
+		if (overAge <= SandFx.OVER_HOLD_MS) {
+			return;
+		}
+		for (int y = 0; y < DRAWN; y++) {
+			int wgt = SandFx.greyAt(y, overAge);
+			if (wgt <= 0) {
+				continue;
+			}
+			for (int x = 0; x < GW; x++) {
+				int i = y * GW + x;
+				short v = grains[off + i];
+				if (v != Grain.EMPTY) {
+					int grey = colors.grey(Grain.look(v));
+					pixels[i] = wgt >= 256 ? grey : SandColors.blend(pixels[i], grey, wgt);
 				}
 			}
 		}

@@ -996,7 +996,9 @@ final class GameSession {
 			return;
 		}
 		prepare(); // 스레드 없이 진행하면 첫 틱에 모델을 정한다 (진행 스레드는 시작할 때 이미 했다)
-		synchronized (lock) { mine = partyBeforeTick(mine); }
+		synchronized (lock) {
+			mine = partyBeforeTick(mine);
+		}
 		Input p1 = ais[0] != null ? ais[0].poll() : mine; // 잠금 밖: 생각이 끝나는 틱에는 고르기를 한다
 		Input p2 = ais.length > 1 && ais[1] != null ? ais[1].poll() : null;
 		PlayerState s1 = null;
@@ -1006,49 +1008,17 @@ final class GameSession {
 		List<Cue> cues;
 		synchronized (lock) {
 			int n = match.size();
-			for (int i = 0; i < n; i++) { // 화면 효과: 틱 전의 받을 줄과 하드드롭 시작 행
-				TimedPlayer pl = match.player(i);
-				pendingBefore[i] = pl.game().pendingLines();
-				dropFrom[i] = (i == 0 ? p1 : p2) == Input.HD ? topRow(pl.piece()) : -1;
-			}
+			captureBeforeTick(n, p1, p2);
 			sounds.before(match); // 소리: 틱 앞의 사람 블록 (읽기만 한다)
-			if (n == 1) {
-				match.tick(p1);
-			} else {
-				match.tick(p1, p2);
-			}
-            for (int i=0; i<n; i++) if (match.player(i).clearing()) markPartyAltered();
-			boolean locked = false;
+			tickMatch(n, p1, p2);
 			long now = match.time();
-			for (int i = 0; i < n; i++) {
-				GameModel g = match.player(i).game();
-				GameModel.LockResult r = match.lastLock(i);
-				if (r != null) {
-					tallies[i].add(r, g, now, dropFrom[i]);
-					locked = true;
-				}
-				// 새로 받은 방해 줄: 받을 줄이 상쇄·상승으로 줄어든 것보다 더 남았다 (SoundCues.incoming 과 같은 셈)
-				int cancelled = r == null ? 0 : r.attack() - r.sent();
-				int risen = r == null ? 0 : r.garbageRisen();
-				int incoming = Math.max(0, g.pendingLines() - (pendingBefore[i] - cancelled - risen));
-				if (incoming > 0) {
-					tallies[i].received(now, incoming);
-				}
-			}
+			boolean locked = collectTickResults(n, now);
 			cues = sounds.after(match, p1); // 사람(P1)의 조작·고정·줄 지우기·방해 줄. AI 의 조작은 소리가 없다
 			fill();
-			for (int i = 0; i < ais.length; i++) {
-				think[i] = ais[i] == null ? -1 : ais[i].thinkProgress();
-				if (ais[i] != null && noticeAt[i] < 0 && ais[i].fallback() != null) {
-					noticeAt[i] = now;
-				}
-			}
-			ended = match.isOver();
-			if (ended && overAtNanos == NOT_OVER) {
-				overAtNanos = clock.getAsLong();
-			}
+			updateAiStatus(now);
+			updateEndState();
 			if ((locked || partyPredictionDirty) && winRate != null && !winRateBroken) {
-                partyPredictionDirty = false;
+				partyPredictionDirty = false;
 				GameModel g1 = match.player(0).game();
 				GameModel g2 = match.player(1).game();
 				if (g1.isOver() || g2.isOver()) { // 끝난 판은 모델 없이 결과로
@@ -1067,6 +1037,68 @@ final class GameSession {
 		}
 		if (s1 != null) {
 			predict(s1, s2, at, cause);
+		}
+	}
+
+	/** lock을 잡은 상태에서 호출함. */
+	private void captureBeforeTick(int n, Input p1, Input p2) {
+		for (int i = 0; i < n; i++) { // 화면 효과: 틱 전의 받을 줄과 하드드롭 시작 행
+			TimedPlayer pl = match.player(i);
+			pendingBefore[i] = pl.game().pendingLines();
+			dropFrom[i] = (i == 0 ? p1 : p2) == Input.HD ? topRow(pl.piece()) : -1;
+		}
+	}
+
+	/** lock을 잡은 상태에서 호출함. */
+	private void tickMatch(int n, Input p1, Input p2) {
+		if (n == 1) {
+			match.tick(p1);
+		} else {
+			match.tick(p1, p2);
+		}
+		for (int i = 0; i < n; i++) {
+			if (match.player(i).clearing()) {
+				markPartyAltered();
+			}
+		}
+	}
+
+	/** lock을 잡은 상태에서 호출함. */
+	private boolean collectTickResults(int n, long now) {
+		boolean locked = false;
+		for (int i = 0; i < n; i++) {
+			GameModel g = match.player(i).game();
+			GameModel.LockResult r = match.lastLock(i);
+			if (r != null) {
+				tallies[i].add(r, g, now, dropFrom[i]);
+				locked = true;
+			}
+			// 새로 받은 방해 줄: 받을 줄이 상쇄·상승으로 줄어든 것보다 더 남았다 (SoundCues.incoming 과 같은 셈)
+			int cancelled = r == null ? 0 : r.attack() - r.sent();
+			int risen = r == null ? 0 : r.garbageRisen();
+			int incoming = Math.max(0, g.pendingLines() - (pendingBefore[i] - cancelled - risen));
+			if (incoming > 0) {
+				tallies[i].received(now, incoming);
+			}
+		}
+		return locked;
+	}
+
+	/** lock을 잡은 상태에서 호출함. */
+	private void updateAiStatus(long now) {
+		for (int i = 0; i < ais.length; i++) {
+			think[i] = ais[i] == null ? -1 : ais[i].thinkProgress();
+			if (ais[i] != null && noticeAt[i] < 0 && ais[i].fallback() != null) {
+				noticeAt[i] = now;
+			}
+		}
+	}
+
+	/** lock을 잡은 상태에서 호출함. */
+	private void updateEndState() {
+		ended = match.isOver();
+		if (ended && overAtNanos == NOT_OVER) {
+			overAtNanos = clock.getAsLong();
 		}
 	}
 

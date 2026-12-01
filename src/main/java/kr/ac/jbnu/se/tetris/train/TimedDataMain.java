@@ -65,6 +65,9 @@ public final class TimedDataMain {
 			throw new IllegalArgumentException("format 은 " + PLAN_FORMAT + " 이어야 함");
 		}
 		Path base = planPath.getParent();
+		if (base == null) {
+			throw new IllegalArgumentException("대전 계획 파일의 상위 폴더를 찾을 수 없습니다: " + planPath);
+		}
 		String run = plan.path("run").asText("timed");
 		long seedBase = plan.path("seed_base").asLong();
 		long first = plan.path("first").asLong(0);

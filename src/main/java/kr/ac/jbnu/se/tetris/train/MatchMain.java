@@ -68,6 +68,9 @@ public final class MatchMain {
 		JsonNode plan = JSON.readTree(planPath.toFile());
 		require(PLAN_FORMAT.equals(plan.path("format").asText()), "format 은 " + PLAN_FORMAT + " 이어야 함");
 		Path base = planPath.getParent();
+		if (base == null) {
+			throw new IllegalArgumentException("대전 계획 파일 오류: 부모 폴더가 없습니다: " + planPath);
+		}
 		String run = text(plan, "run");
 		int gen = plan.path("gen").asInt(0);
 		int maxTurns = plan.path("max_turns").asInt(1000);
@@ -81,15 +84,30 @@ public final class MatchMain {
 			for (Map.Entry<String, JsonNode> e : plan.path("players").properties()) {
 				JsonNode p = e.getValue();
 				String model = text(p, "model");
-				boolean baseline = "baseline".equals(model);
-				Path modelPath = baseline ? null : base.resolve(model).normalize();
+
 				PlacementScorer scorer = scorers.get(model);
-				if (scorer == null) {
-					// 같은 모델 파일은 한 번만 불러 모든 스레드가 함께 쓴다. 판마다 스레드 하나라서 연산 스레드는 1 개로 둔다.
-					scorer = baseline ? new BaselineScorer() : OnnxScorer.load(modelPath, 1);
-					scorers.put(model, scorer);
+				String file;
+
+				if ("baseline".equals(model)) {
+					file = model;
+					if (scorer == null) {
+						scorer = new BaselineScorer();
+						scorers.put(model, scorer);
+					}
+				} else {
+					Path modelPath = base.resolve(model).normalize();
+					Path fileName = modelPath.getFileName();
+					if (fileName == null) {
+						throw new IllegalArgumentException(
+								"대전 계획 파일 오류: 모델 파일명이 없습니다: " + modelPath);
+					}
+					file = fileName.toString();
+
+					if (scorer == null) {
+						scorer = OnnxScorer.load(modelPath, 1);
+						scorers.put(model, scorer);
+					}
 				}
-				String file = baseline ? model : modelPath.getFileName().toString();
 				players.put(e.getKey(), new MatchRunner.Player(e.getKey(), p.path("persona").asText("neutral"), file,
 						p.path("temperature").asDouble(0), scorer, search(p.get("search"))));
 			}
@@ -222,7 +240,9 @@ public final class MatchMain {
 
 	private static String text(JsonNode m, String field) {
 		JsonNode v = m.get(field);
-		require(v != null && v.isTextual(), "필드 " + field + " 는 문자열이어야 함");
+		if (v == null || !v.isTextual()) {
+			throw new IllegalArgumentException("필드 " + field + "는 문자열이어야 함.");
+		}
 		return v.asText();
 	}
 
